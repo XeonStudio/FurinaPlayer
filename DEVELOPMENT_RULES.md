@@ -4,14 +4,14 @@
 1. **多代理并发上限**：
    在推进 FurinaPlayer 的设计、代码重构、DSP 移植、UI 优化与测试时，主代理可以同时开放**至多 10 个子代理模型会话（Subagents）**并行开展独立工作，以最大化提升整体开发效能。
 2. **职责划分原则（至多 10 代理并行矩阵）**：
-   - 子代理 1：音频引擎与流式解码控制（`SonicWave.Audio`、`SafeAudioFileReader`）；
-   - 子代理 2：ECHO DSP 核心处理器移植（`EchoEqProcessor`、`EchoReplayGainProcessor` 等）；
+   - 子代理 1：音频引擎与流式解码控制（`FurinaPlayer.Audio`、`SafeAudioFileReader`）；
+   - 子代理 2：FurinaPlayer DSP 核心处理器移植（`FurinaPlayerEqProcessor`、`FurinaPlayerReplayGainProcessor` 等）；
    - 子代理 3：WinUI 3 页面重构与 XAML 组件布局（`DspPage`、`EditorPage`）；
    - 子代理 4：SkiaSharp 自定义图形绘制与实时可视化（`ParametricEqCurveControl`、`SpectrumAnalyzer`、`PhaseAnalyzerControl`）；
    - 子代理 5：MVVM 数据绑定与实时参数事件同步（`DspViewModel`、`EditorViewModel`）；
-   - 子代理 6：Steam 版 ECHO 源码分析与交互体验逆向适配；
+   - 子代理 6：Steam 版 FurinaPlayer 源码分析与交互体验逆向适配；
    - 子代理 7：曲库响度分析与 BS.1770 / EBU R128 背景任务集成；
-   - 子代理 8：单元测试、数字信号数学校验与防爆音限幅测试（`EchoDspTests`）；
+   - 子代理 8：单元测试、数字信号数学校验与防爆音限幅测试（`FurinaPlayerDspTests`）；
    - 子代理 9：UI/UX 设计走查、对齐图纸排版与高 DPI 适配；
    - 子代理 10：本地构建、哈希完整性校验与多环境部署验证。
 3. **主代理统筹**：

@@ -52,9 +52,9 @@ public enum LiquidGlassVariant
 }
 
 /// <summary>
-/// ECHO 主题预设模型 (支持内置预设、随机对比度安全生成与自定义主题导入/新建)
+/// FurinaPlayer 主题预设模型 (支持内置预设、随机对比度安全生成与自定义主题导入/新建)
 /// </summary>
-public sealed class EchoThemePreset
+public sealed class FurinaPlayerThemePreset
 {
 	public string Id { get; set; } = "classic";
 	public string Name { get; set; } = "经典";
@@ -74,7 +74,7 @@ public sealed class EchoThemePreset
 }
 
 /// <summary>
-/// Apple Liquid Glass &amp; ECHO 外观系统核心光学渲染与交互引擎。
+/// Apple Liquid Glass &amp; FurinaPlayer 外观系统核心光学渲染与交互引擎。
 /// </summary>
 public static class LiquidGlassEngine
 {
@@ -86,22 +86,35 @@ public static class LiquidGlassEngine
 		public bool IsPressed { get; set; }
 		public Point NormalizedPointer { get; set; } = new Point(0.25, 0.2);
 		public bool Hooked { get; set; }
+		public bool HasGlassShadow { get; set; }
+		public bool HasOpticalOverlay { get; set; }
+		public bool OverlayEventsHooked { get; set; }
 	}
 
 	private static readonly ConditionalWeakTable<FrameworkElement, GlassAttachmentState> _attachedElements = new();
 	private static readonly List<WeakReference<FrameworkElement>> _trackedElements = new();
 	private static readonly object _trackLock = new();
+	private static readonly Dictionary<string, Brush> _defaultSurfaceBrushCache = new(StringComparer.Ordinal);
+	private static readonly Dictionary<string, Brush> _defaultRimBrushCache = new(StringComparer.Ordinal);
+	private static readonly Dictionary<string, Brush> _defaultBackdropBrushCache = new(StringComparer.Ordinal);
 	private static readonly Random _rng = new();
+	private static WeakReference<UIElement>? _shadowReceiverRef;
+
+	public static UIElement? ShadowReceiverElement
+	{
+		get => _shadowReceiverRef != null && _shadowReceiverRef.TryGetTarget(out var target) ? target : null;
+		set => _shadowReceiverRef = value != null ? new WeakReference<UIElement>(value) : null;
+	}
 
 	public static readonly string[] ThemeCategories = new[]
 	{
 		"全部", "我的", "简洁", "柔和", "和纸", "夜色", "工作室", "个性"
 	};
 
-	public static IReadOnlyList<EchoThemePreset> BuiltInPresets { get; } = CreateBuiltInPresets();
-	public static List<EchoThemePreset> CustomPresets { get; } = new();
+	public static IReadOnlyList<FurinaPlayerThemePreset> BuiltInPresets { get; } = CreateBuiltInPresets();
+	public static List<FurinaPlayerThemePreset> CustomPresets { get; } = new();
 
-	public static EchoThemePreset ActivePreset { get; private set; } = BuiltInPresets[0];
+	public static FurinaPlayerThemePreset ActivePreset { get; private set; } = BuiltInPresets[0];
 	public static string ActiveThemeMode { get; set; } = "liquid-glass"; // "light", "dark", "system", "ambient", "acrylic", "liquid-glass"
 	public static double AcrylicOpacityScale { get; set; } = 1.0; // 0.0 (不透明) .. 1.0 (100% 通透)
 	public static bool KeepTranslucentWhenUnfocused { get; set; } = true;
@@ -140,7 +153,7 @@ public static class LiquidGlassEngine
 
 	public static string ToHexColor(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 
-	private static EchoThemePreset MakePreset(
+	private static FurinaPlayerThemePreset MakePreset(
 		string id,
 		string name,
 		string category,
@@ -160,7 +173,7 @@ public static class LiquidGlassEngine
 		var bot = BlendColor(mid, sec, 0.16);
 		var card = !string.IsNullOrEmpty(cardTintHex) ? ParseHexColor(cardTintHex!) : BlendColor(top, isDark ? Color.FromArgb(255, 28, 36, 54) : Colors.White, 0.55);
 
-		return new EchoThemePreset
+		return new FurinaPlayerThemePreset
 		{
 			Id = id,
 			Name = name,
@@ -180,12 +193,12 @@ public static class LiquidGlassEngine
 		};
 	}
 
-	private static List<EchoThemePreset> CreateBuiltInPresets()
+	private static List<FurinaPlayerThemePreset> CreateBuiltInPresets()
 	{
-		return new List<EchoThemePreset>
+		return new List<FurinaPlayerThemePreset>
 		{
 			MakePreset("classic", "经典", "简洁", "保留经典蓝紫主色，以低饱和灰阶区分背景与面板。", false, "#F8FAFC", "#EEF2FF", "#6366F1", "#38BDF8", "#FFFFFF"),
-			MakePreset("twilight-peach", "暮光桃雾", "柔和", "老版 ECHO 的暖粉渐变感。", false, "#FFF5F2", "#FCE7F3", "#E11D48", "#FB7185", "#FFF9FB"),
+			MakePreset("twilight-peach", "暮光桃雾", "柔和", "老版 FurinaPlayer 的暖粉渐变感。", false, "#FFF5F2", "#FCE7F3", "#E11D48", "#FB7185", "#FFF9FB"),
 			MakePreset("sakura-cream", "樱粉奶霜", "柔和", "奶白粉底配樱粉强调。", false, "#FFF8FA", "#FCE7F3", "#DB2777", "#F472B6", "#FFFAFC"),
 			MakePreset("peach-soda", "蜜桃苏打", "柔和", "蜜桃橙和苏打青的轻快组合。", false, "#FFF7ED", "#FFEDD5", "#EA580C", "#0D9488", "#FFFBF5"),
 			MakePreset("mint-gummy", "薄荷软糖", "柔和", "薄荷绿、奶油白和一点桃粉。", false, "#F0FDF4", "#DCFCE7", "#059669", "#EC4899", "#F7FEF9"),
@@ -202,7 +215,7 @@ public static class LiquidGlassEngine
 		};
 	}
 
-	public static IEnumerable<EchoThemePreset> GetAllPresets()
+	public static IEnumerable<FurinaPlayerThemePreset> GetAllPresets()
 	{
 		foreach (var p in CustomPresets)
 		{
@@ -214,7 +227,7 @@ public static class LiquidGlassEngine
 		}
 	}
 
-	public static EchoThemePreset GetPresetById(string? id)
+	public static FurinaPlayerThemePreset GetPresetById(string? id)
 	{
 		if (!string.IsNullOrWhiteSpace(id))
 		{
@@ -229,7 +242,7 @@ public static class LiquidGlassEngine
 		ActivePreset = GetPresetById(id);
 	}
 
-	public static void SelectPreset(EchoThemePreset preset)
+	public static void SelectPreset(FurinaPlayerThemePreset preset)
 	{
 		if (preset != null)
 		{
@@ -240,7 +253,7 @@ public static class LiquidGlassEngine
 	/// <summary>
 	/// 生成随机高可读性主题预设 (随机主题卡片)
 	/// </summary>
-	public static EchoThemePreset GenerateRandomPreset(bool preferDark = false)
+	public static FurinaPlayerThemePreset GenerateRandomPreset(bool preferDark = false)
 	{
 		float hue = (float)(_rng.NextDouble() * 360.0);
 		float secHue = (hue + 38f + (float)(_rng.NextDouble() * 45.0)) % 360f;
@@ -268,7 +281,7 @@ public static class LiquidGlassEngine
 			card = HslToRgb(hue, 0.35f, 0.18f);
 		}
 
-		var preset = new EchoThemePreset
+		var preset = new FurinaPlayerThemePreset
 		{
 			Id = "random-" + _rng.Next(1000, 9999),
 			Name = title,
@@ -294,7 +307,7 @@ public static class LiquidGlassEngine
 		return preset;
 	}
 
-	public static EchoThemePreset AddCustomPreset(string name, string stageTopHex, string stageMidHex, string accentHex, bool isDark)
+	public static FurinaPlayerThemePreset AddCustomPreset(string name, string stageTopHex, string stageMidHex, string accentHex, bool isDark)
 	{
 		string id = "custom-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 		var preset = MakePreset(
@@ -487,8 +500,117 @@ public static class LiquidGlassEngine
 	}
 
 	/// <summary>
+	/// 借鉴 LiquidGlassWinUI 的实景折射+高斯模糊光学管线，在 WinUI 3 (WASDK 1.6) 上构建基于 DWM 合成器的实时背景模糊玻璃画刷。
+	/// 通过低 TintOpacity + 合理 TintLuminosityOpacity 保留通透背景层次，并结合透明度滑块与失焦回退策略保证可读性。
+	/// </summary>
+	public static Brush CreateBackdropGlassBrush(
+		LiquidGlassVariant variant = LiquidGlassVariant.Regular,
+		bool isDark = false,
+		double opacityScale = 1.0)
+	{
+		bool isTranslucentMode = ActiveThemeMode == "liquid-glass" || ActiveThemeMode == "acrylic" || ActiveThemeMode == "ambient" || ActiveThemeMode == "system";
+		if (!isTranslucentMode)
+		{
+			return CreateSurfaceBrush(variant, isDark, opacityScale);
+		}
+
+		bool isLiquidGlass = ActiveThemeMode == "liquid-glass";
+		double clarity = Math.Clamp(AcrylicOpacityScale, 0.0, 1.0); // 1.0 = 通透, 0.0 = 磨砂不透明
+		var preset = ActivePreset ?? BuiltInPresets[0];
+		Color cardTint = TransformActiveColor(preset.CardTintColor);
+		Color topTint = TransformActiveColor(preset.StageTopColor);
+		Color accentPri = TransformActiveColor(preset.AccentPrimary);
+
+		Color tintColor;
+		Color fallbackColor;
+		double baseTintOpacity;
+		double baseLuminosity;
+
+		if (!isDark)
+		{
+			Color cleanTint = BlendColor(Colors.White, topTint, 0.24);
+			Color warmTint = BlendColor(Colors.White, cardTint, 0.20);
+			switch (variant)
+			{
+				case LiquidGlassVariant.Clear:
+					tintColor = cleanTint;
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 150 : 138), warmTint.R, warmTint.G, warmTint.B);
+					baseTintOpacity = isLiquidGlass ? 0.06 : 0.08;
+					baseLuminosity = isLiquidGlass ? 0.14 : 0.16;
+					break;
+				case LiquidGlassVariant.FloatingBar:
+					tintColor = warmTint;
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 206 : 192), warmTint.R, warmTint.G, warmTint.B);
+					baseTintOpacity = isLiquidGlass ? 0.18 : 0.20;
+					baseLuminosity = isLiquidGlass ? 0.34 : 0.36;
+					break;
+				case LiquidGlassVariant.AccentLensed:
+					tintColor = BlendColor(Colors.White, accentPri, 0.28);
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 190 : 178), tintColor.R, tintColor.G, tintColor.B);
+					baseTintOpacity = isLiquidGlass ? 0.16 : 0.18;
+					baseLuminosity = isLiquidGlass ? 0.28 : 0.30;
+					break;
+				case LiquidGlassVariant.Regular:
+				default:
+					tintColor = warmTint;
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 178 : 165), warmTint.R, warmTint.G, warmTint.B);
+					baseTintOpacity = isLiquidGlass ? 0.12 : 0.14;
+					baseLuminosity = isLiquidGlass ? 0.24 : 0.26;
+					break;
+			}
+		}
+		else
+		{
+			Color baseDark = preset.IsDark
+				? BlendColor(Color.FromArgb(255, 24, 32, 48), cardTint, 0.45)
+				: Color.FromArgb(255, 22, 29, 44);
+			switch (variant)
+			{
+				case LiquidGlassVariant.Clear:
+					tintColor = baseDark;
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 142 : 136), baseDark.R, baseDark.G, baseDark.B);
+					baseTintOpacity = isLiquidGlass ? 0.10 : 0.10;
+					baseLuminosity = isLiquidGlass ? 0.14 : 0.16;
+					break;
+				case LiquidGlassVariant.FloatingBar:
+					tintColor = baseDark;
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 206 : 196), baseDark.R, baseDark.G, baseDark.B);
+					baseTintOpacity = isLiquidGlass ? 0.26 : 0.26;
+					baseLuminosity = isLiquidGlass ? 0.36 : 0.38;
+					break;
+				case LiquidGlassVariant.AccentLensed:
+					tintColor = BlendColor(baseDark, accentPri, 0.36);
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 186 : 180), tintColor.R, tintColor.G, tintColor.B);
+					baseTintOpacity = isLiquidGlass ? 0.22 : 0.22;
+					baseLuminosity = isLiquidGlass ? 0.30 : 0.32;
+					break;
+				case LiquidGlassVariant.Regular:
+				default:
+					tintColor = baseDark;
+					fallbackColor = Color.FromArgb((byte)(isLiquidGlass ? 172 : 168), baseDark.R, baseDark.G, baseDark.B);
+					baseTintOpacity = isLiquidGlass ? 0.18 : 0.18;
+					baseLuminosity = isLiquidGlass ? 0.24 : 0.26;
+					break;
+			}
+		}
+
+		// 当 clarity 从 1.0 -> 0.0 降低时，平滑提升 TintOpacity 与 Luminosity
+		double effTint = Math.Clamp((baseTintOpacity + (1.0 - clarity) * (0.90 - baseTintOpacity)) * opacityScale, 0.05, 0.94);
+		double effLum = Math.Clamp((baseLuminosity + (1.0 - clarity) * (0.94 - baseLuminosity)) * opacityScale, 0.08, 0.96);
+
+		return new AcrylicBrush
+		{
+			TintColor = tintColor,
+			TintOpacity = effTint,
+			TintLuminosityOpacity = effLum,
+			FallbackColor = fallbackColor,
+			AlwaysUseFallback = !KeepTranslucentWhenUnfocused && !IsWindowFocused
+		};
+	}
+
+	/// <summary>
 	/// 创建 Apple Liquid Glass 曲面透镜折射背景画刷 (Lensing Surface Brush)。
-	/// 融合当前 ECHO 主题预设色彩、彩虹色相偏移与亚克力通透度。
+	/// 融合当前 FurinaPlayer 主题预设色彩、彩虹色相偏移与亚克力通透度。
 	/// </summary>
 	public static Brush CreateSurfaceBrush(
 		LiquidGlassVariant variant = LiquidGlassVariant.Regular,
@@ -508,12 +630,12 @@ public static class LiquidGlassEngine
 			EndPoint = endPt
 		};
 
-		// 当处于亚克力/液态玻璃/氛围模式或设置了亚克力透明度时，卡片表面适度透出后方焦散光斑与桌面背景，同时保证文字对比度
+		// 当处于亚克力/液态玻璃/氛围模式或浅色/深色模式下时，卡片表面适度透出后方焦散光斑与自定义壁纸，同时保证文字对比度
 		bool isTranslucentMode = ActiveThemeMode == "acrylic" || ActiveThemeMode == "liquid-glass" || ActiveThemeMode == "ambient" || ActiveThemeMode == "system";
 		double opacityClamped = Math.Clamp(AcrylicOpacityScale, 0.0, 1.0);
 		double modeAlphaFactor = isTranslucentMode
-			? (0.65 + (1.0 - opacityClamped) * 0.33)
-			: (0.80 + (1.0 - opacityClamped) * 0.18);
+			? (0.42 + (1.0 - opacityClamped) * 0.48)
+			: (0.48 + (1.0 - opacityClamped) * 0.42);
 
 		if (isTranslucentMode && !KeepTranslucentWhenUnfocused && !IsWindowFocused)
 		{
@@ -615,7 +737,8 @@ public static class LiquidGlassEngine
 	}
 
 	/// <summary>
-	/// 创建 Apple Liquid Glass 标志性的非对称镜面高光与焦散色散描边 (Specular &amp; Caustic Rim Brush)。
+	/// 创建借鉴 LiquidGlassWinUI 光学模型的多段棱镜色散与菲涅尔方向眩光描边 (5-Stop Specular &amp; Caustic Rim Brush)。
+	/// 模拟 -135° 主眩光角、青/紫边缘色散带与对角反射微光。
 	/// </summary>
 	public static Brush CreateSpecularRimBrush(
 		LiquidGlassVariant variant = LiquidGlassVariant.Regular,
@@ -629,7 +752,7 @@ public static class LiquidGlassEngine
 
 		var brush = new LinearGradientBrush
 		{
-			StartPoint = new Point(Math.Clamp(px * 0.5, 0.0, 0.5), Math.Clamp(py * 0.5, 0.0, 0.5)),
+			StartPoint = new Point(Math.Clamp(px * 0.45, 0.0, 0.45), Math.Clamp(py * 0.45, 0.0, 0.45)),
 			EndPoint = new Point(1.0, 1.0)
 		};
 
@@ -639,40 +762,56 @@ public static class LiquidGlassEngine
 
 		if (isSelected || variant == LiquidGlassVariant.AccentLensed)
 		{
-			Color topC = isDark ? BlendColor(Colors.White, accentPri, 0.45) : accentPri;
+			Color topC = isDark ? BlendColor(Colors.White, accentPri, 0.35) : BlendColor(Colors.White, accentPri, 0.65);
+			Color dispCyan = BlendColor(Color.FromArgb(255, 110, 231, 255), accentPri, 0.45);
 			Color midC = BlendColor(accentPri, accentSec, 0.5);
-			Color botC = isDark ? accentSec : BlendColor(accentPri, Colors.Black, 0.12);
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(245, topC.R, topC.G, topC.B), Offset = 0.0 });
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(170, midC.R, midC.G, midC.B), Offset = 0.45 });
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(215, botC.R, botC.G, botC.B), Offset = 1.0 });
+			Color dispViolet = BlendColor(Color.FromArgb(255, 196, 148, 255), accentSec, 0.55);
+			Color botC = isDark ? accentSec : BlendColor(accentPri, Colors.White, 0.22);
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(250, topC.R, topC.G, topC.B), Offset = 0.0 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(205, dispCyan.R, dispCyan.G, dispCyan.B), Offset = 0.18 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(128, midC.R, midC.G, midC.B), Offset = 0.52 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(175, dispViolet.R, dispViolet.G, dispViolet.B), Offset = 0.84 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(220, botC.R, botC.G, botC.B), Offset = 1.0 });
 			return brush;
 		}
 
 		if (!isDark)
 		{
-			byte topSpecular = (byte)(isHovered ? 255 : 235);
-			byte midRim = (byte)(isHovered ? 185 : 138);
-			byte causticBottom = (byte)(isHovered ? 220 : 170);
+			byte primaryGlare = (byte)(isHovered ? 255 : 248);
+			byte dispCyanA = (byte)(isHovered ? 215 : 175);
+			byte fresnelWaist = (byte)(isHovered ? 135 : 96);
+			byte dispVioletA = (byte)(isHovered ? 200 : 162);
+			byte counterGlare = (byte)(isHovered ? 235 : 195);
 
-			Color midColor = BlendColor(Color.FromArgb(255, 214, 228, 252), accentPri, 0.25);
-			Color botColor = BlendColor(Color.FromArgb(255, 195, 210, 252), accentSec, isHovered ? 0.45 : 0.28);
+			Color cyanBand = BlendColor(Color.FromArgb(255, 56, 189, 248), accentPri, 0.35);
+			Color waistColor = BlendColor(Color.FromArgb(255, 100, 116, 139), accentPri, 0.22);
+			Color violetBand = BlendColor(Color.FromArgb(255, 129, 140, 248), accentSec, isHovered ? 0.50 : 0.42);
+			Color botColor = BlendColor(Color.FromArgb(255, 96, 165, 250), accentSec, 0.28);
 
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(topSpecular, 255, 255, 255), Offset = 0.0 });
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(midRim, midColor.R, midColor.G, midColor.B), Offset = 0.48 });
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(causticBottom, botColor.R, botColor.G, botColor.B), Offset = 1.0 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(primaryGlare, 255, 255, 255), Offset = 0.0 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(dispCyanA, cyanBand.R, cyanBand.G, cyanBand.B), Offset = 0.18 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(fresnelWaist, waistColor.R, waistColor.G, waistColor.B), Offset = 0.50 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(dispVioletA, violetBand.R, violetBand.G, violetBand.B), Offset = 0.82 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(counterGlare, botColor.R, botColor.G, botColor.B), Offset = 1.0 });
 		}
 		else
 		{
-			byte topSpecular = (byte)(isHovered ? 220 : 155);
-			byte midRim = (byte)(isHovered ? 105 : 58);
-			byte causticBottom = (byte)(isHovered ? 175 : 112);
+			byte primaryGlare = (byte)(isHovered ? 248 : 210);
+			byte dispCyanA = (byte)(isHovered ? 185 : 142);
+			byte fresnelWaist = (byte)(isHovered ? 92 : 58);
+			byte dispVioletA = (byte)(isHovered ? 175 : 132);
+			byte counterGlare = (byte)(isHovered ? 220 : 168);
 
-			Color midColor = BlendColor(Color.FromArgb(255, 110, 145, 215), accentPri, 0.35);
-			Color botColor = BlendColor(Color.FromArgb(255, 88, 166, 255), accentSec, 0.45);
+			Color cyanBand = BlendColor(Color.FromArgb(255, 56, 189, 248), accentPri, 0.38);
+			Color waistColor = BlendColor(Color.FromArgb(255, 99, 102, 241), accentPri, 0.28);
+			Color violetBand = BlendColor(Color.FromArgb(255, 167, 139, 250), accentSec, 0.42);
+			Color botColor = BlendColor(Color.FromArgb(255, 224, 242, 254), accentSec, 0.28);
 
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(topSpecular, 225, 240, 255), Offset = 0.0 });
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(midRim, midColor.R, midColor.G, midColor.B), Offset = 0.5 });
-			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(causticBottom, botColor.R, botColor.G, botColor.B), Offset = 1.0 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(primaryGlare, 240, 244, 250), Offset = 0.0 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(dispCyanA, cyanBand.R, cyanBand.G, cyanBand.B), Offset = 0.16 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(fresnelWaist, waistColor.R, waistColor.G, waistColor.B), Offset = 0.50 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(dispVioletA, violetBand.R, violetBand.G, violetBand.B), Offset = 0.82 });
+			brush.GradientStops.Add(new GradientStop { Color = Color.FromArgb(counterGlare, botColor.R, botColor.G, botColor.B), Offset = 1.0 });
 		}
 
 		return brush;
@@ -690,11 +829,15 @@ public static class LiquidGlassEngine
 		if (element == null) return;
 
 		// 检查若按钮 Background 为透明或无边框，绝不添加边框或顶部高光
-		if (element is Button btn && IsTransparentOrBorderlessButton(btn))
+		if (element is Button btn)
 		{
-			btn.BorderThickness = new Thickness(0);
-			btn.BorderBrush = new SolidColorBrush(Colors.Transparent);
-			return;
+			CollapseTemplateHighlightBorder(btn);
+			if (IsTransparentOrBorderlessButton(btn))
+			{
+				btn.BorderThickness = new Thickness(0);
+				btn.BorderBrush = new SolidColorBrush(Colors.Transparent);
+				return;
+			}
 		}
 
 		bool alreadyTracked = _attachedElements.TryGetValue(element, out _);
@@ -707,6 +850,16 @@ public static class LiquidGlassEngine
 			lock (_trackLock)
 			{
 				_trackedElements.Add(new WeakReference<FrameworkElement>(element));
+				if (_trackedElements.Count > 256 && (_trackedElements.Count & 63) == 0)
+				{
+					for (int i = _trackedElements.Count - 1; i >= 0; i--)
+					{
+						if (!_trackedElements[i].TryGetTarget(out _))
+						{
+							_trackedElements.RemoveAt(i);
+						}
+					}
+				}
 			}
 		}
 
@@ -787,19 +940,96 @@ public static class LiquidGlassEngine
 		return false;
 	}
 
+	private static void CollapseTemplateHighlightBorder(DependencyObject? root)
+	{
+		if (root == null) return;
+		if (root is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase bb)
+		{
+			bb.Loaded -= OnButtonHighlightCollapseLoaded;
+			bb.Loaded += OnButtonHighlightCollapseLoaded;
+		}
+		CollapseHighlightVisualChildren(root);
+	}
+
+	private static void OnButtonHighlightCollapseLoaded(object sender, RoutedEventArgs e)
+	{
+		if (sender is DependencyObject dobj)
+		{
+			CollapseHighlightVisualChildren(dobj);
+		}
+	}
+
+	private static void CollapseHighlightVisualChildren(DependencyObject root)
+	{
+		int count = VisualTreeHelper.GetChildrenCount(root);
+		for (int i = 0; i < count; i++)
+		{
+			var child = VisualTreeHelper.GetChild(root, i);
+			if (child is Border b && string.Equals(b.Name, "Highlight", StringComparison.Ordinal))
+			{
+				b.Visibility = Visibility.Collapsed;
+				b.Opacity = 0;
+			}
+			else
+			{
+				CollapseHighlightVisualChildren(child);
+			}
+		}
+	}
+
 	private static void ApplyElementLiquidGlassVisuals(FrameworkElement element, GlassAttachmentState state)
 	{
 		// 检查若按钮 Background 为透明或无边框，绝不添加边框或顶部高光
-		if (element is Button btn && IsTransparentOrBorderlessButton(btn))
+		if (element is Button btn)
 		{
-			btn.BorderThickness = new Thickness(0);
-			btn.BorderBrush = new SolidColorBrush(Colors.Transparent);
-			return;
+			CollapseTemplateHighlightBorder(btn);
+			if (IsTransparentOrBorderlessButton(btn))
+			{
+				btn.BorderThickness = new Thickness(0);
+				btn.BorderBrush = new SolidColorBrush(Colors.Transparent);
+				return;
+			}
 		}
 
 		double opacityScale = state.IsPressed ? 0.94 : (state.IsHovered ? 1.06 : 1.0);
-		var surfaceBrush = CreateSurfaceBrush(state.Variant, state.IsDark, opacityScale, state.NormalizedPointer);
-		var rimBrush = CreateSpecularRimBrush(state.Variant, state.IsDark, state.IsHovered, state.Variant == LiquidGlassVariant.AccentLensed, state.NormalizedPointer);
+		bool isDefaultState = !state.IsHovered && !state.IsPressed
+			&& Math.Abs(state.NormalizedPointer.X - 0.25) < 0.04
+			&& Math.Abs(state.NormalizedPointer.Y - 0.20) < 0.04;
+
+		bool useRealtimeBackdropGlass = (ActiveThemeMode == "liquid-glass" || ActiveThemeMode == "acrylic")
+			&& (element is Border || element is Panel);
+
+		Brush surfaceBrush;
+		Brush rimBrush;
+		if (isDefaultState)
+		{
+			string key = $"{(int)state.Variant}|{state.IsDark}|{ActivePreset?.Id}|{ActiveThemeMode}|{Math.Round(AcrylicOpacityScale, 2):F2}|{KeepTranslucentWhenUnfocused}|{IsWindowFocused}|{RainbowModeEnabled}|{InvertModeEnabled}";
+			if (useRealtimeBackdropGlass)
+			{
+				if (!_defaultBackdropBrushCache.TryGetValue(key, out surfaceBrush!))
+				{
+					surfaceBrush = CreateBackdropGlassBrush(state.Variant, state.IsDark, 1.0);
+					_defaultBackdropBrushCache[key] = surfaceBrush;
+				}
+			}
+			else if (!_defaultSurfaceBrushCache.TryGetValue(key, out surfaceBrush!))
+			{
+				surfaceBrush = CreateSurfaceBrush(state.Variant, state.IsDark, 1.0, state.NormalizedPointer);
+				_defaultSurfaceBrushCache[key] = surfaceBrush;
+			}
+			if (!_defaultRimBrushCache.TryGetValue(key, out rimBrush!))
+			{
+				rimBrush = CreateSpecularRimBrush(state.Variant, state.IsDark, false, state.Variant == LiquidGlassVariant.AccentLensed, state.NormalizedPointer);
+				_defaultRimBrushCache[key] = rimBrush;
+			}
+		}
+		else
+		{
+			surfaceBrush = useRealtimeBackdropGlass
+				? CreateBackdropGlassBrush(state.Variant, state.IsDark, opacityScale)
+				: CreateSurfaceBrush(state.Variant, state.IsDark, opacityScale, state.NormalizedPointer);
+			rimBrush = CreateSpecularRimBrush(state.Variant, state.IsDark, state.IsHovered, state.Variant == LiquidGlassVariant.AccentLensed, state.NormalizedPointer);
+		}
 
 		if (element is Border border)
 		{
@@ -818,10 +1048,17 @@ public static class LiquidGlassEngine
 
 			border.Background = surfaceBrush;
 			border.BorderBrush = rimBrush;
-			if (border.BorderThickness == default)
+			if (ActiveThemeMode == "liquid-glass" && (border.BorderThickness == default || border.BorderThickness == new Thickness(1) || border.BorderThickness == new Thickness(1.25)))
+			{
+				border.BorderThickness = new Thickness(1.5);
+			}
+			else if (border.BorderThickness == default)
 			{
 				border.BorderThickness = new Thickness(1);
 			}
+
+			ApplyOrClearGlassShadow(border, state);
+			ApplyOrClearOpticalOverlay(border, state);
 		}
 		else if (element is Control control)
 		{
@@ -852,11 +1089,197 @@ public static class LiquidGlassEngine
 		}
 	}
 
+	private static void ApplyOrClearGlassShadow(Border border, GlassAttachmentState state)
+	{
+		try
+		{
+			if (ActiveThemeMode == "liquid-glass")
+			{
+				if (border.Shadow == null && ShadowReceiverElement is UIElement receiver && !ReferenceEquals(receiver, border))
+				{
+					var shadow = new ThemeShadow();
+					shadow.Receivers.Add(receiver);
+					border.Shadow = shadow;
+					float z = state.Variant switch
+					{
+						LiquidGlassVariant.FloatingBar => 28f,
+						LiquidGlassVariant.Clear => 10f,
+						_ => 16f
+					};
+					border.Translation = new Vector3(0f, 0f, z);
+					state.HasGlassShadow = true;
+				}
+			}
+			else if (state.HasGlassShadow)
+			{
+				border.Shadow = null;
+				border.Translation = Vector3.Zero;
+				state.HasGlassShadow = false;
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private static void ApplyOrClearOpticalOverlay(Border border, GlassAttachmentState state)
+	{
+		try
+		{
+			if (!state.OverlayEventsHooked)
+			{
+				state.OverlayEventsHooked = true;
+				border.SizeChanged += (s, _) =>
+				{
+					if (s is Border b && _attachedElements.TryGetValue(b, out var st) && ActiveThemeMode == "liquid-glass")
+					{
+						ApplyOrClearOpticalOverlay(b, st);
+					}
+				};
+				border.Loaded += (s, _) =>
+				{
+					if (s is Border b && _attachedElements.TryGetValue(b, out var st) && ActiveThemeMode == "liquid-glass")
+					{
+						ApplyOrClearOpticalOverlay(b, st);
+					}
+				};
+				border.Unloaded += (s, _) =>
+				{
+					if (s is Border b && _attachedElements.TryGetValue(b, out var st) && st.HasOpticalOverlay)
+					{
+						try
+						{
+							ElementCompositionPreview.SetElementChildVisual(b, null);
+						}
+						catch
+						{
+						}
+						st.HasOpticalOverlay = false;
+					}
+				};
+			}
+
+			if (ActiveThemeMode != "liquid-glass")
+			{
+				if (state.HasOpticalOverlay)
+				{
+					ElementCompositionPreview.SetElementChildVisual(border, null);
+					state.HasOpticalOverlay = false;
+				}
+				return;
+			}
+
+			float w = (float)border.ActualWidth;
+			float h = (float)border.ActualHeight;
+			if (w < 28f || h < 28f || float.IsNaN(w) || float.IsNaN(h))
+			{
+				return;
+			}
+
+			var visual = ElementCompositionPreview.GetElementVisual(border);
+			if (visual == null) return;
+			var compositor = visual.Compositor;
+
+			float maxR = MathF.Min(w, h) * 0.5f;
+			float cr = (float)Math.Clamp(Math.Max(border.CornerRadius.TopLeft, 8.0), 4.0, maxR);
+
+			var container = compositor.CreateContainerVisual();
+			container.Size = new Vector2(w, h);
+
+			var clipGeom = compositor.CreateRoundedRectangleGeometry();
+			clipGeom.Size = new Vector2(w, h);
+			clipGeom.CornerRadius = new Vector2(cr, cr);
+			container.Clip = compositor.CreateGeometricClip(clipGeom);
+
+			bool isDark = state.IsDark;
+
+			// 1. 顶部曲面镜面高光薄层 (Top Curved Specular Sheen)
+			float topH = MathF.Min(h * 0.36f, 48f);
+			var topBrush = compositor.CreateLinearGradientBrush();
+			topBrush.MappingMode = CompositionMappingMode.Relative;
+			topBrush.StartPoint = new Vector2(0f, 0f);
+			topBrush.EndPoint = new Vector2(0f, 1f);
+			topBrush.ColorStops.Add(compositor.CreateColorGradientStop(0f, Color.FromArgb((byte)(isDark ? 48 : 95), 255, 255, 255)));
+			topBrush.ColorStops.Add(compositor.CreateColorGradientStop(0.45f, Color.FromArgb((byte)(isDark ? 16 : 28), 224, 242, 254)));
+			topBrush.ColorStops.Add(compositor.CreateColorGradientStop(1f, Colors.Transparent));
+
+			var topVisual = compositor.CreateSpriteVisual();
+			topVisual.Size = new Vector2(w, topH);
+			topVisual.Brush = topBrush;
+			container.Children.InsertAtTop(topVisual);
+
+			// 2. 底部次表面焦散折射深度条 (Bottom Refractive Depth Bevel)
+			float botH = MathF.Min(h * 0.22f, 26f);
+			var botBrush = compositor.CreateLinearGradientBrush();
+			botBrush.MappingMode = CompositionMappingMode.Relative;
+			botBrush.StartPoint = new Vector2(0f, 0f);
+			botBrush.EndPoint = new Vector2(0f, 1f);
+			botBrush.ColorStops.Add(compositor.CreateColorGradientStop(0f, Colors.Transparent));
+			botBrush.ColorStops.Add(compositor.CreateColorGradientStop(1f, isDark
+				? Color.FromArgb(0x22, 56, 189, 248)
+				: Color.FromArgb(0x1A, 59, 130, 246)));
+
+			var botVisual = compositor.CreateSpriteVisual();
+			botVisual.Size = new Vector2(w, botH);
+			botVisual.Offset = new Vector3(0f, h - botH, 0f);
+			botVisual.Brush = botBrush;
+			container.Children.InsertAtTop(botVisual);
+
+			// 3. 内侧 -135° Fresnel 弧光与色散折射内环 (Inner Fresnel + Dispersion Ring)
+			float innerW = MathF.Max(w - 3f, 4f);
+			float innerH = MathF.Max(h - 3f, 4f);
+			float innerCr = MathF.Max(cr - 1.5f, 2f);
+			var innerGeom = compositor.CreateRoundedRectangleGeometry();
+			innerGeom.Offset = new Vector2(1.5f, 1.5f);
+			innerGeom.Size = new Vector2(innerW, innerH);
+			innerGeom.CornerRadius = new Vector2(innerCr, innerCr);
+
+			var rimGrad = compositor.CreateLinearGradientBrush();
+			rimGrad.MappingMode = CompositionMappingMode.Relative;
+			rimGrad.StartPoint = new Vector2(0f, 0f);
+			rimGrad.EndPoint = new Vector2(1f, 1f);
+			if (isDark)
+			{
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.00f, Color.FromArgb(0xD8, 240, 248, 255)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.18f, Color.FromArgb(0x88, 56, 189, 248)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.50f, Color.FromArgb(0x1E, 148, 163, 184)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.82f, Color.FromArgb(0x80, 167, 139, 250)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(1.00f, Color.FromArgb(0x9C, 224, 242, 254)));
+			}
+			else
+			{
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.00f, Color.FromArgb(0xE0, 255, 255, 255)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.18f, Color.FromArgb(0x88, 56, 189, 248)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.50f, Color.FromArgb(0x22, 100, 116, 139)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(0.82f, Color.FromArgb(0x80, 167, 139, 250)));
+				rimGrad.ColorStops.Add(compositor.CreateColorGradientStop(1.00f, Color.FromArgb(0xC4, 255, 255, 255)));
+			}
+
+			var rimShape = compositor.CreateSpriteShape(innerGeom);
+			rimShape.StrokeThickness = 1.75f;
+			rimShape.StrokeBrush = rimGrad;
+
+			var shapeVisual = compositor.CreateShapeVisual();
+			shapeVisual.Size = new Vector2(w, h);
+			shapeVisual.Shapes.Add(rimShape);
+			container.Children.InsertAtTop(shapeVisual);
+
+			ElementCompositionPreview.SetElementChildVisual(border, container);
+			state.HasOpticalOverlay = true;
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>
 	/// 当主题预设、深浅色、彩虹模式、反色模式或透明度变更时，实时刷新所有已挂载的液态玻璃控件
 	/// </summary>
 	public static void RefreshAllAttachedElements(bool isDark)
 	{
+		_defaultSurfaceBrushCache.Clear();
+		_defaultRimBrushCache.Clear();
+		_defaultBackdropBrushCache.Clear();
 		lock (_trackLock)
 		{
 			for (int i = _trackedElements.Count - 1; i >= 0; i--)
@@ -881,9 +1304,13 @@ public static class LiquidGlassEngine
 	/// 递归扫描并升级指定容器/页面内的全部传统卡片、面板、胶囊按钮与输入控件为 Apple Liquid Glass 光学材质。
 	/// 同时支持对已升级节点在切换主题/预设时实时刷新。
 	/// </summary>
+	private static bool IsLeafTemplatedControl(DependencyObject node) =>
+		node is Button or ComboBox or ToggleSwitch or Slider or ProgressBar
+			or TextBox or PasswordBox or CheckBox or RadioButton or ScrollBar;
+
 	public static void UpgradeVisualTreeToLiquidGlass(DependencyObject root, bool isDark = false)
 	{
-		if (root == null) return;
+		if (root == null || root is NeoverbWorkbenchControl) return;
 
 		// 如果 root 本身就是透明/无边框按钮或纯图标按钮，避免修改与深入其内部模板
 		if (root is Button rootBtn && IsTransparentOrBorderlessButton(rootBtn))
@@ -892,11 +1319,13 @@ public static class LiquidGlassEngine
 			rootBtn.BorderBrush = new SolidColorBrush(Colors.Transparent);
 			return;
 		}
+		if (IsLeafTemplatedControl(root)) return;
 
 		int count = VisualTreeHelper.GetChildrenCount(root);
 		for (int i = 0; i < count; i++)
 		{
 			var child = VisualTreeHelper.GetChild(root, i);
+			if (child is NeoverbWorkbenchControl) continue;
 			if (child is Button childBtn && IsTransparentOrBorderlessButton(childBtn))
 			{
 				childBtn.BorderThickness = new Thickness(0);
@@ -904,13 +1333,16 @@ public static class LiquidGlassEngine
 				continue;
 			}
 			UpgradeSingleNode(child, isDark);
-			UpgradeVisualTreeToLiquidGlass(child, isDark);
+			if (!IsLeafTemplatedControl(child))
+			{
+				UpgradeVisualTreeToLiquidGlass(child, isDark);
+			}
 		}
 	}
 
 	private static void UpgradeSingleNode(DependencyObject node, bool isDark)
 	{
-		if (node is LiquidGlassBorder) return;
+		if (node is LiquidGlassBorder || node is NeoverbWorkbenchControl) return;
 
 		if (node is FrameworkElement fe && _attachedElements.TryGetValue(fe, out var existingState))
 		{
@@ -967,6 +1399,7 @@ public static class LiquidGlassEngine
 		}
 		else if (node is Button btn)
 		{
+			CollapseTemplateHighlightBorder(btn);
 			// 检查若按钮 Background 为透明或无边框，或者是纯图标按钮，绝不添加边框或顶部高光
 			if (IsTransparentOrBorderlessButton(btn))
 			{
@@ -1134,7 +1567,7 @@ public static class LiquidGlassEngine
 	}
 
 	/// <summary>
-	/// 在指定 Skia 画布上绘制 Apple Liquid Glass &amp; ECHO 环境流体焦散光场与顶栏透镜高光。
+	/// 在指定 Skia 画布上绘制 Apple Liquid Glass &amp; FurinaPlayer 环境流体焦散光场与顶栏透镜高光。
 	/// 关键修复：在亚克力/液态玻璃/氛围模式下，绝不绘制 96% 不透明度的遮罩，而是根据 AcrylicOpacityScale 动态调节可读薄纱遮罩 (alpha 55..235)，
 	/// 让系统 DesktopAcrylicBackdrop 桌面高斯模糊与壁纸完美透出，同时确保文字与按钮高对比度清晰可读！
 	/// </summary>
@@ -1171,24 +1604,27 @@ public static class LiquidGlassEngine
 		// 当处于亚克力/液态玻璃且 100% 通透度时，veilAlpha 约为 48..65 (浅色) / 60..78 (深色)，既让后方桌面亚克力/壁纸清澈透出，又保有温润的色彩氛围与文字对比度；
 		// 当拖动透明度滑块从 100% -> 0% 时，veilAlpha 平滑过渡到 238 (接近纯色背景)。
 		byte veilAlphaTop, veilAlphaMid, veilAlphaBot;
+		bool isLiquidGlass = ActiveThemeMode == "liquid-glass";
 		if (isTranslucentMode)
 		{
-			int minVeil = isDark ? 62 : 48;
+			int minVeil = isLiquidGlass ? (isDark ? 34 : 18) : (isDark ? 36 : 22);
 			int maxVeil = isDark ? 236 : 242;
 			int computed = (int)Math.Round(maxVeil - translucency * (maxVeil - minVeil));
-			veilAlphaTop = (byte)Math.Clamp(computed + 6, 38, 248);
-			veilAlphaMid = (byte)Math.Clamp(computed - 6, 34, 245);
-			veilAlphaBot = (byte)Math.Clamp(computed + 8, 42, 248);
+			veilAlphaTop = (byte)Math.Clamp(computed + 6, 20, 248);
+			veilAlphaMid = (byte)Math.Clamp(computed - 6, 18, 245);
+			veilAlphaBot = (byte)Math.Clamp(computed + 8, 22, 248);
 		}
 		else
 		{
-			// 非通透模式也响应微调（80%..100% 遮罩）
-			int baseVeil = isDark ? 228 : 238;
-			int computed = (int)Math.Round(baseVeil - (translucency * 45));
-			veilAlphaTop = (byte)Math.Clamp(computed + 4, 160, 248);
-			veilAlphaMid = (byte)Math.Clamp(computed - 4, 150, 245);
-			veilAlphaBot = (byte)Math.Clamp(computed + 6, 165, 248);
+			// 浅色/深色模式下同样支持随“通透度”滑块显露用户自定义壁纸，避免高遮罩纯白盖住背景
+			int minVeil = isDark ? 68 : 52;
+			int maxVeil = isDark ? 220 : 210;
+			int computed = (int)Math.Round(maxVeil - translucency * (maxVeil - minVeil));
+			veilAlphaTop = (byte)Math.Clamp(computed + 4, 46, 230);
+			veilAlphaMid = (byte)Math.Clamp(computed - 6, 44, 225);
+			veilAlphaBot = (byte)Math.Clamp(computed + 6, 48, 230);
 		}
+		byte BoostLobeAlpha(byte baseAlpha) => isLiquidGlass ? (byte)Math.Min(255, (int)Math.Round(baseAlpha * 1.55)) : baseAlpha;
 
 		if (!isDark)
 		{
@@ -1220,8 +1656,8 @@ public static class LiquidGlassEngine
 					w * (0.22f + (pointerNormX - 0.5f) * 0.06f),
 					h * (0.28f + (pointerNormY - 0.5f) * 0.06f),
 					Math.Max(w, h) * 0.52f,
-					new SKColor(priC.R, priC.G, priC.B, 76),
-					new SKColor(sMid.R, sMid.G, sMid.B, 42),
+					new SKColor(priC.R, priC.G, priC.B, BoostLobeAlpha(76)),
+					new SKColor(sMid.R, sMid.G, sMid.B, BoostLobeAlpha(42)),
 					SKColors.Transparent);
 
 				// 流体焦散折射光球 B (次强调色右侧焦散光带)
@@ -1230,8 +1666,8 @@ public static class LiquidGlassEngine
 					w * (0.82f - (pointerNormX - 0.5f) * 0.05f),
 					h * (0.62f - (pointerNormY - 0.5f) * 0.05f),
 					Math.Max(w, h) * 0.48f,
-					new SKColor(secC.R, secC.G, secC.B, 68),
-					new SKColor(priC.R, priC.G, priC.B, 32),
+					new SKColor(secC.R, secC.G, secC.B, BoostLobeAlpha(68)),
+					new SKColor(priC.R, priC.G, priC.B, BoostLobeAlpha(32)),
 					SKColors.Transparent);
 
 				// 流体焦散折射光球 C (左下柔光珍珠白高光核)
@@ -1240,8 +1676,8 @@ public static class LiquidGlassEngine
 					w * 0.38f,
 					h * 0.78f,
 					Math.Max(w, h) * 0.42f,
-					new SKColor(255, 255, 255, 135),
-					new SKColor(sTop.R, sTop.G, sTop.B, 60),
+					new SKColor(255, 255, 255, BoostLobeAlpha(135)),
+					new SKColor(sTop.R, sTop.G, sTop.B, BoostLobeAlpha(60)),
 					SKColors.Transparent);
 			}
 		}
@@ -1275,8 +1711,8 @@ public static class LiquidGlassEngine
 					w * (0.20f + (pointerNormX - 0.5f) * 0.08f),
 					h * (0.24f + (pointerNormY - 0.5f) * 0.08f),
 					Math.Max(w, h) * 0.50f,
-					new SKColor(priC.R, priC.G, priC.B, 52),
-					new SKColor(secC.R, secC.G, secC.B, 26),
+					new SKColor(priC.R, priC.G, priC.B, BoostLobeAlpha(52)),
+					new SKColor(secC.R, secC.G, secC.B, BoostLobeAlpha(26)),
 					SKColors.Transparent);
 	
 				// 深海流体焦散光球 B
@@ -1285,8 +1721,8 @@ public static class LiquidGlassEngine
 					w * (0.80f - (pointerNormX - 0.5f) * 0.06f),
 					h * (0.68f - (pointerNormY - 0.5f) * 0.06f),
 					Math.Max(w, h) * 0.48f,
-					new SKColor(secC.R, secC.G, secC.B, 48),
-					new SKColor(priC.R, priC.G, priC.B, 24),
+					new SKColor(secC.R, secC.G, secC.B, BoostLobeAlpha(48)),
+					new SKColor(priC.R, priC.G, priC.B, BoostLobeAlpha(24)),
 					SKColors.Transparent);
 	
 				// 指针跟随微光透镜
@@ -1295,34 +1731,10 @@ public static class LiquidGlassEngine
 					w * pointerNormX,
 					h * pointerNormY,
 					Math.Min(w, h) * 0.32f,
-					new SKColor(priC.R, priC.G, priC.B, 28),
-					new SKColor(secC.R, secC.G, secC.B, 12),
+					new SKColor(priC.R, priC.G, priC.B, BoostLobeAlpha(28)),
+					new SKColor(secC.R, secC.G, secC.B, BoostLobeAlpha(12)),
 					SKColors.Transparent);
 			}
-		}
-
-		// 顶部边缘曲面折射高光丝带 (Top Specular Lensing Ribbon)
-		using (var topRibbonShader = SKShader.CreateLinearGradient(
-			new SKPoint(0, 0),
-			new SKPoint(w, 0),
-			new SKColor[]
-			{
-				new SKColor(255, 255, 255, 0),
-				new SKColor(255, 255, 255, isDark ? (byte)95 : (byte)215),
-				new SKColor(priC.R, priC.G, priC.B, isDark ? (byte)115 : (byte)220),
-				new SKColor(255, 255, 255, 0)
-			},
-			new float[] { 0f, 0.25f, 0.72f, 1f },
-			SKShaderTileMode.Clamp))
-		using (var ribbonPaint = new SKPaint
-		{
-			Shader = topRibbonShader,
-			StrokeWidth = 1.5f,
-			IsAntialias = true,
-			Style = SKPaintStyle.Stroke
-		})
-		{
-			skCanvas.DrawLine(16, 1f, w - 16, 1f, ribbonPaint);
 		}
 	}
 

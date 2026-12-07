@@ -20,9 +20,9 @@ using Microsoft.UI.Xaml.Navigation;
 using Microsoft.UI.Xaml.Shapes;
 using SkiaSharp;
 using SkiaSharp.Views.Windows;
-using SonicWave.Audio.Dsp;
-using SonicWave.Core.Models;
-using SonicWave.Core.Services;
+using FurinaPlayer.Audio.Dsp;
+using FurinaPlayer.Core.Models;
+using FurinaPlayer.Core.Services;
 using WinRT;
 using WinRT.Interop;
 using Windows.Storage;
@@ -77,6 +77,12 @@ public sealed class EditorPage : Page, IComponentConnector
 
 	private bool _suppressParamEqEvents;
 
+	private NeoverbWorkbenchControl? _editorNeoverbControl;
+
+	private ScrollViewer? _editorSpatialHost;
+
+	private Border? _editorRadiusCard;
+
 	private Grid? _waveformSectionGrid;
 
 	private Border? _waveformCardBorder;
@@ -94,6 +100,8 @@ public sealed class EditorPage : Page, IComponentConnector
 	private Border? _editorSidebarDivider;
 
 	private bool? _lastPreviewButtonPlaying;
+
+	private bool _reverbPresetWired;
 
 	private sealed class VstSwitchTracker
 	{
@@ -215,6 +223,7 @@ public sealed class EditorPage : Page, IComponentConnector
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2409")]
 	private Button PreviewPlayButton;
+	private Button? _previewStopButton;
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2409")]
 	private bool _contentLoaded;
@@ -231,12 +240,18 @@ public sealed class EditorPage : Page, IComponentConnector
 		};
 		_previewTimer.Tick += OnPreviewTick;
 		_layout = new PanelLayoutController(PanelCanvas, 260.0, 150.0, 1500.0);
+		if (Waveform != null)
+		{
+			Waveform.PlayheadScrubbed += OnWaveformPlayheadScrubbed;
+			Waveform.SelectionScrubbed += OnWaveformSelectionScrubbed;
+		}
 		SetupUnifiedEditorLayout();
 		ApplyEditorLiquidGlass();
 		Loaded += (s, e) =>
 		{
 			UpgradeEditorChromeIcons();
 			ApplyEditorLiquidGlass();
+			FurinaPlayer.UI.Helpers.UiLocalizer.LocalizeTree(this);
 		};
 		ActualThemeChanged += (s, e) => ApplyEditorLiquidGlass();
 		Unloaded += (object _, RoutedEventArgs _) =>
@@ -256,6 +271,7 @@ public sealed class EditorPage : Page, IComponentConnector
 	protected override async void OnNavigatedTo(NavigationEventArgs e)
 	{
 		base.OnNavigatedTo(e);
+		FurinaPlayer.UI.Helpers.UiLocalizer.LocalizeTree(this);
 		if (e.Parameter is EditorViewModel editorViewModel)
 		{
 			ViewModel = editorViewModel;
@@ -263,9 +279,9 @@ public sealed class EditorPage : Page, IComponentConnector
 		}
 		if (ViewModel != null)
 		{
-			if (ViewModel.EchoEqBands.Count == 0)
+			if (ViewModel.FurinaPlayerEqBands.Count == 0)
 			{
-				ViewModel.InitializeEchoEqBands();
+				ViewModel.InitializeFurinaPlayerEqBands();
 			}
 			EditorEq.Gains = ViewModel.Equalizer.Gains;
 			if (_editorParamEqControl != null)
@@ -273,7 +289,7 @@ public sealed class EditorPage : Page, IComponentConnector
 				_suppressParamEqEvents = true;
 				try
 				{
-					_editorParamEqControl.SetBands(ViewModel.EchoEqBands, ViewModel.EchoEqPreampDb, ViewModel.EchoEqEnabled);
+					_editorParamEqControl.SetBands(ViewModel.FurinaPlayerEqBands, ViewModel.FurinaPlayerEqPreampDb, ViewModel.FurinaPlayerEqEnabled);
 				}
 				finally
 				{
@@ -286,20 +302,24 @@ public sealed class EditorPage : Page, IComponentConnector
 		UpdateInsightUi();
 		UpgradeEditorChromeIcons();
 		ApplyEditorLiquidGlass();
-		ReverbPresetCombo.SelectionChanged += (object _, SelectionChangedEventArgs _) =>
+		if (!_reverbPresetWired)
 		{
-			if (ReverbPresetCombo.SelectedItem is ComboBoxItem { Content: string content })
+			_reverbPresetWired = true;
+			ReverbPresetCombo.SelectionChanged += (object _, SelectionChangedEventArgs _) =>
 			{
-				ViewModel.ReverbPreset = content;
-			}
-		};
+				if (ReverbPresetCombo.SelectedItem is ComboBoxItem { Content: string content })
+				{
+					ViewModel.ReverbPreset = content;
+				}
+			};
+		}
 		if (string.IsNullOrEmpty(ViewModel.FilePath))
 		{
 			await ViewModel.TryAutoLoadCurrentTrackAsync();
 			if (!string.IsNullOrEmpty(ViewModel.FilePath))
 			{
 				RefreshVisuals();
-				SampleInfoText.Text = "采样率 " + ViewModel.SampleRateText + " · 声道: " + ViewModel.ChannelsText;
+				SampleInfoText.Text = Loc.F("采样率 {0} · 声道: {1}", ViewModel.SampleRateText, ViewModel.ChannelsText);
 			}
 		}
 	}
@@ -405,11 +425,11 @@ public sealed class EditorPage : Page, IComponentConnector
 		await ViewModel.TryAutoLoadCurrentTrackAsync();
 		if (string.IsNullOrEmpty(ViewModel.FilePath))
 		{
-			ViewModel.StatusText = "当前没有正在播放的曲目";
+			ViewModel.StatusText = Loc.T("当前没有正在播放的曲目");
 			return;
 		}
 		RefreshVisuals();
-		SampleInfoText.Text = "采样率 " + ViewModel.SampleRateText + " · 声道: " + ViewModel.ChannelsText;
+		SampleInfoText.Text = Loc.F("采样率 {0} · 声道: {1}", ViewModel.SampleRateText, ViewModel.ChannelsText);
 	}
 
 	private async void OnOpenClick(object sender, RoutedEventArgs e)
@@ -433,7 +453,7 @@ public sealed class EditorPage : Page, IComponentConnector
 		{
 			if (ViewModel != null)
 			{
-				ViewModel.StatusText = "打开文件失败：" + ex.Message;
+				ViewModel.StatusText = Loc.F("打开文件失败：{0}", ex.Message);
 			}
 		}
 	}
@@ -442,7 +462,7 @@ public sealed class EditorPage : Page, IComponentConnector
 	{
 		await ViewModel.LoadFileAsync(path);
 		RefreshVisuals();
-		SampleInfoText.Text = "采样率 " + ViewModel.SampleRateText + " · 声道: " + ViewModel.ChannelsText;
+		SampleInfoText.Text = Loc.F("采样率 {0} · 声道: {1}", ViewModel.SampleRateText, ViewModel.ChannelsText);
 	}
 
 	private void UpdateInsightUi()
@@ -550,7 +570,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			ViewModel.ApplyPreviewParametricEq(
 				_editorParamEqControl.Bands,
 				_editorParamEqControl.PreampDb,
-				ViewModel.EchoEqEnabled);
+				ViewModel.FurinaPlayerEqEnabled);
 		}
 		await ViewModel.ApplyDspCommand.ExecuteAsync(null);
 		if (_editorParamEqControl != null)
@@ -559,8 +579,8 @@ public sealed class EditorPage : Page, IComponentConnector
 		}
 		else
 		{
-			ViewModel.InitializeEchoEqBands();
-			ViewModel.ApplyPreviewParametricEq(ViewModel.EchoEqBands, 0.0, ViewModel.EchoEqEnabled);
+			ViewModel.InitializeFurinaPlayerEqBands();
+			ViewModel.ApplyPreviewParametricEq(ViewModel.FurinaPlayerEqBands, 0.0, ViewModel.FurinaPlayerEqEnabled);
 		}
 		RefreshVisuals();
 	}
@@ -574,7 +594,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			{
 				FileTypeChoices = { 
 				{
-					"WAV 音频",
+					Loc.T("WAV 音频"),
 					(IList<string>)new List<string> { ".wav" }
 				} },
 				SuggestedFileName = "edited.wav"
@@ -591,7 +611,7 @@ public sealed class EditorPage : Page, IComponentConnector
 		{
 			if (ViewModel != null)
 			{
-				ViewModel.StatusText = "导出失败：" + ex.Message;
+				ViewModel.StatusText = Loc.F("导出失败：{0}", ex.Message);
 			}
 		}
 	}
@@ -611,6 +631,27 @@ public sealed class EditorPage : Page, IComponentConnector
 			UpdatePreviewButton();
 			_previewTimer.Start();
 		}
+	}
+
+	private void OnWaveformPlayheadScrubbed(double frac)
+	{
+		if (ViewModel == null) return;
+		double totalSec = ViewModel.Preview.Duration.TotalSeconds > 0.0
+			? ViewModel.Preview.Duration.TotalSeconds
+			: ViewModel.DurationSeconds;
+		if (totalSec <= 0.0) return;
+
+		TimeSpan pos = TimeSpan.FromSeconds(Math.Clamp(frac, 0.0, 1.0) * totalSec);
+		ViewModel.Preview.Position = pos;
+		PreviewSlider.Value = Math.Clamp(frac * 1000.0, 0.0, 1000.0);
+		PreviewTimeText.Text = $"{pos:mm\\:ss} / {TimeSpan.FromSeconds(totalSec):mm\\:ss}";
+	}
+
+	private void OnWaveformSelectionScrubbed(double startFrac, double endFrac)
+	{
+		if (ViewModel == null || ViewModel.DurationSeconds <= 0.0) return;
+		ViewModel.SelectionStartSeconds = Math.Clamp(startFrac, 0.0, 1.0) * ViewModel.DurationSeconds;
+		ViewModel.SelectionEndSeconds = Math.Clamp(endFrac, 0.0, 1.0) * ViewModel.DurationSeconds;
 	}
 
 	private void OnPreviewStopClick(object sender, RoutedEventArgs e)
@@ -814,7 +855,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			}
 
 			bool invert = LiquidGlassEngine.InvertModeEnabled;
-			string mode = settings?.EchoThemeMode ?? LiquidGlassEngine.ActiveThemeMode;
+			string mode = settings?.FurinaPlayerThemeMode ?? LiquidGlassEngine.ActiveThemeMode;
 
 			if (string.Equals(mode, "dark", StringComparison.OrdinalIgnoreCase))
 			{
@@ -955,8 +996,8 @@ public sealed class EditorPage : Page, IComponentConnector
 			{
 				if (row0Toolbar.Children[i] is Button btn)
 				{
-					bool isResetBtn = (ToolTipService.GetToolTip(btn) is string tip && tip.Contains("恢复默认位置"))
-						|| (btn.Content is Panel p && p.Children.OfType<TextBlock>().Any(tb => tb.Text == "重置布局"));
+					bool isResetBtn = (ToolTipService.GetToolTip(btn) is string tip && (tip.Contains("恢复默认位置") || tip.Contains(Loc.T("恢复默认位置"))))
+						|| (btn.Content is Panel p && p.Children.OfType<TextBlock>().Any(tb => tb.Text == "重置布局" || tb.Text == Loc.T("重置布局")));
 					if (isResetBtn)
 					{
 						btn.Visibility = Visibility.Collapsed;
@@ -1004,7 +1045,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			{
 				if (child is TextBlock tb && Grid.GetColumn(tb) == 1)
 				{
-					tb.Text = "独立预览（不干扰主播放）";
+					tb.Text = Loc.T("独立预览（不干扰主播放）");
 					tb.TextTrimming = TextTrimming.CharacterEllipsis;
 				}
 			}
@@ -1235,7 +1276,7 @@ public sealed class EditorPage : Page, IComponentConnector
 
 		_editorSidebarTitleTb = new TextBlock
 		{
-			Text = "音频工作台",
+			Text = Loc.T("音频工作台"),
 			FontSize = 15.5,
 			FontWeight = Microsoft.UI.Text.FontWeights.ExtraBold
 		};
@@ -1243,7 +1284,7 @@ public sealed class EditorPage : Page, IComponentConnector
 
 		_editorSidebarSubtitleTb = new TextBlock
 		{
-			Text = "分析 · 调音 · 插件",
+			Text = Loc.T("分析 · 调音 · 插件"),
 			FontSize = 10.5
 		};
 		headerStack.Children.Add(_editorSidebarSubtitleTb);
@@ -1364,19 +1405,18 @@ public sealed class EditorPage : Page, IComponentConnector
 			return btn;
 		}
 
-		AddNavSectionHeader("编辑与信息", isFirst: true);
-		itemsStack.Children.Add(CreateNavButton("waveform", "\uE8C9", "波形与选区", "采样信息 & 区间剪辑"));
+		AddNavSectionHeader(Loc.T("编辑与信息"), isFirst: true);
+		itemsStack.Children.Add(CreateNavButton("waveform", "\uE8C9", Loc.T("波形编辑与响度"), Loc.T("波形选区 · 淡入淡出与标准化")));
 
-		AddNavSectionHeader("监测与分析");
-		itemsStack.Children.Add(CreateNavButton("insight", "\uE9D2", "Insight Pro 监测分析", "响度 / 电平 / 声场 / 频谱 / 语图"));
+		AddNavSectionHeader(Loc.T("监测与分析"));
+		itemsStack.Children.Add(CreateNavButton("insight", "\uE9D2", Loc.T("Insight Pro 监测分析"), Loc.T("响度 / 电平 / 声场 / 频谱 / 语图")));
 
-		AddNavSectionHeader("调音与处理");
-		itemsStack.Children.Add(CreateNavButton("eq", "\uE995", "参数均衡 & Mix Assistant", "10段参数EQ · 智能混音 · AutoEq"));
-		itemsStack.Children.Add(CreateNavButton("effects", "\uE768", "空间与变速", "混响、立体声宽与变速"));
-		itemsStack.Children.Add(CreateNavButton("fade", "\uE9D5", "淡入淡出 / 标准化", "响度目标与包络曲线"));
+		AddNavSectionHeader(Loc.T("调音与处理"));
+		itemsStack.Children.Add(CreateNavButton("eq", "\uE995", Loc.T("参数均衡 & Mix Assistant"), Loc.T("10段参数EQ · 智能混音 · AutoEq")));
+		itemsStack.Children.Add(CreateNavButton("effects", "\uE768", Loc.T("空间与变速"), Loc.T("空间声场工作台与高保真变速变调")));
 
-		AddNavSectionHeader("效果插件");
-		itemsStack.Children.Add(CreateNavButton("vst", "\uE950", "VST3 效果架", "Audition 式插件链"));
+		AddNavSectionHeader(Loc.T("效果插件"));
+		itemsStack.Children.Add(CreateNavButton("vst", "\uE950", Loc.T("VST3 效果架"), Loc.T("Audition 式插件链")));
 
 		sv.Content = itemsStack;
 		Grid.SetRow(sv, 1);
@@ -1390,13 +1430,36 @@ public sealed class EditorPage : Page, IComponentConnector
 	private static string NormalizeCategoryKey(string? key) => key?.ToLowerInvariant() switch
 	{
 		"insight" or "spectrum" or "phase" => "insight",
-		"waveform" or "eq" or "effects" or "fade" or "vst" => key.ToLowerInvariant(),
+		"fade" => "waveform",
+		"waveform" or "eq" or "effects" or "vst" => key.ToLowerInvariant(),
 		_ => "insight"
 	};
 
 	private bool IsIsolatedWorkbenchView(FrameworkElement? view)
 	{
-		return view != null && (ReferenceEquals(view, _insightProHost) || ReferenceEquals(view, _paramEqHost));
+		return view != null && (ReferenceEquals(view, _insightProHost) || ReferenceEquals(view, _paramEqHost) || ReferenceEquals(view, _editorSpatialHost));
+	}
+
+	private void RefreshEditorSpatialCardTheme(bool isDark)
+	{
+		if (_editorRadiusCard == null)
+		{
+			return;
+		}
+		LiquidGlassEngine.AttachInteractiveLiquidGlass(_editorRadiusCard, LiquidGlassVariant.FloatingBar, isDark, enablePointerTracking: true);
+		ApplyEditorContrastToSubtree(_editorRadiusCard, new ContrastPalette(isDark), insideHeader: false, insidePhaseOverlay: false, insideAccentButton: false);
+	}
+
+	public void SetEditorNeoverbAdvancedPanelOpen(bool open)
+	{
+		if (_editorNeoverbControl == null || !string.Equals(_currentEditorCategory, "effects", StringComparison.OrdinalIgnoreCase))
+		{
+			SelectEditorCategory("effects");
+		}
+		if (_editorNeoverbControl != null)
+		{
+			_editorNeoverbControl.IsAdvancedPanelOpen = open;
+		}
 	}
 
 	private void WireEditorParametricEqControl(ParametricEqWorkbenchControl control)
@@ -1407,7 +1470,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			{
 				return;
 			}
-			ViewModel.ApplyPreviewParametricEq(bands, control.PreampDb, ViewModel.EchoEqEnabled);
+			ViewModel.ApplyPreviewParametricEq(bands, control.PreampDb, ViewModel.FurinaPlayerEqEnabled);
 		};
 		control.PreampChanged += preampDb =>
 		{
@@ -1415,7 +1478,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			{
 				return;
 			}
-			ViewModel.ApplyPreviewParametricEq(control.Bands, preampDb, ViewModel.EchoEqEnabled);
+			ViewModel.ApplyPreviewParametricEq(control.Bands, preampDb, ViewModel.FurinaPlayerEqEnabled);
 		};
 		control.EnabledChanged += enabled =>
 		{
@@ -1454,18 +1517,18 @@ public sealed class EditorPage : Page, IComponentConnector
 					_suppressParamEqEvents = true;
 					try
 					{
-						control.SetBands(ViewModel.EchoEqBands, ViewModel.EchoEqPreampDb, ViewModel.EchoEqEnabled);
+						control.SetBands(ViewModel.FurinaPlayerEqBands, ViewModel.FurinaPlayerEqPreampDb, ViewModel.FurinaPlayerEqEnabled);
 					}
 					finally
 					{
 						_suppressParamEqEvents = false;
 					}
-					ViewModel.ApplyPreviewParametricEq(control.Bands, control.PreampDb, ViewModel.EchoEqEnabled);
+					ViewModel.ApplyPreviewParametricEq(control.Bands, control.PreampDb, ViewModel.FurinaPlayerEqEnabled);
 				}
 			}
 			catch (Exception ex)
 			{
-				ViewModel.StatusText = "导入 AutoEq 失败：" + ex.Message;
+				ViewModel.StatusText = Loc.F("导入 AutoEq 失败：{0}", ex.Message);
 			}
 		};
 		control.MixAssistantAnalyzeAudioRequested += async () =>
@@ -1474,7 +1537,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			{
 				return;
 			}
-			control.SetMixAssistantProgress(isLearning: false, progress01: 0.15, statusText: "正在分析音轨全曲频响平衡...");
+			control.SetMixAssistantProgress(isLearning: false, progress01: 0.15, statusText: Loc.T("正在分析音轨全曲频响平衡..."));
 			MixAssistantProfile profile = await ViewModel.AnalyzeMixAssistantOnLoadedSamples();
 			if (profile.AnalyzedFrames > 0)
 			{
@@ -1482,7 +1545,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			}
 			else
 			{
-				control.SetMixAssistantProgress(isLearning: false, progress01: 0.0, statusText: "请先打开或加载音频文件后再分析音轨");
+				control.SetMixAssistantProgress(isLearning: false, progress01: 0.0, statusText: Loc.T("请先打开或加载音频文件后再分析音轨"));
 			}
 		};
 		control.MixAssistantLearnRequested += isLearning =>
@@ -1504,7 +1567,7 @@ public sealed class EditorPage : Page, IComponentConnector
 				}
 				else
 				{
-					control.SetMixAssistantProgress(isLearning: false, progress01: 0.0, statusText: "请先加载音频文件后再开启学习监听");
+					control.SetMixAssistantProgress(isLearning: false, progress01: 0.0, statusText: Loc.T("请先加载音频文件后再开启学习监听"));
 				}
 			}
 		};
@@ -1559,13 +1622,13 @@ public sealed class EditorPage : Page, IComponentConnector
 			{
 				if (_editorParamEqControl == null)
 				{
-					ViewModel?.InitializeEchoEqBands();
+					ViewModel?.InitializeFurinaPlayerEqBands();
 					_editorParamEqControl = new ParametricEqWorkbenchControl
 					{
 						HorizontalAlignment = HorizontalAlignment.Stretch,
 						VerticalAlignment = VerticalAlignment.Stretch,
 						ShowApplyOfflineDspButton = true,
-						ApplyOfflineDspButtonText = "✨ 应用均衡器与DSP到音轨",
+						ApplyOfflineDspButtonText = Loc.T("✨ 应用均衡器与DSP到音轨"),
 						ShowAnalyzeTrackButton = true
 					};
 					WireEditorParametricEqControl(_editorParamEqControl);
@@ -1576,7 +1639,7 @@ public sealed class EditorPage : Page, IComponentConnector
 					_suppressParamEqEvents = true;
 					try
 					{
-						_editorParamEqControl.SetBands(ViewModel.EchoEqBands, ViewModel.EchoEqPreampDb, ViewModel.EchoEqEnabled);
+						_editorParamEqControl.SetBands(ViewModel.FurinaPlayerEqBands, ViewModel.FurinaPlayerEqPreampDb, ViewModel.FurinaPlayerEqEnabled);
 					}
 					finally
 					{
@@ -1600,47 +1663,235 @@ public sealed class EditorPage : Page, IComponentConnector
 			}
 			case "effects":
 			{
-				var grid = new Grid();
-				if (EffectsPanel != null)
+				_editorSpatialHost = new ScrollViewer
 				{
-					EffectsPanel.MaxWidth = 880.0;
-					EffectsPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
-					EffectsPanel.VerticalAlignment = VerticalAlignment.Stretch;
-					grid.Children.Add(EffectsPanel);
-				}
-				view = grid;
-				break;
-			}
-			case "fade":
-			{
-				var grid = new Grid();
-				if (FadePanel != null)
+					VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+					HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+					HorizontalScrollMode = ScrollMode.Disabled,
+					HorizontalContentAlignment = HorizontalAlignment.Stretch
+				};
+				var stack = new StackPanel
 				{
-					FadePanel.MaxWidth = 880.0;
-					FadePanel.HorizontalAlignment = HorizontalAlignment.Stretch;
-					FadePanel.VerticalAlignment = VerticalAlignment.Stretch;
-					grid.Children.Add(FadePanel);
+					Spacing = 14,
+					Padding = new Thickness(12, 8, 12, 20),
+					HorizontalAlignment = HorizontalAlignment.Stretch
+				};
+
+				_editorNeoverbControl = new NeoverbWorkbenchControl
+				{
+					HorizontalAlignment = HorizontalAlignment.Stretch
+				};
+				var liveNeoverb = ViewModel?.Preview.LiveNeoverb ?? new FurinaNeoverbProcessor();
+				_editorNeoverbControl.BindProcessor(liveNeoverb);
+				_editorNeoverbControl.ParametersChanged += () =>
+				{
+					ViewModel?.SyncNeoverbMirror(liveNeoverb.Enabled, liveNeoverb.DryWetPct / 100.0, liveNeoverb.PreDelayMs);
+				};
+				stack.Children.Add(_editorNeoverbControl);
+
+				// High-Fidelity WSOLA Time-Stretch & Pitch-Shift Card
+				_editorRadiusCard = new Border
+				{
+					CornerRadius = new CornerRadius(14),
+					Padding = new Thickness(16, 14, 16, 14),
+					BorderThickness = new Thickness(1),
+					HorizontalAlignment = HorizontalAlignment.Stretch
+				};
+				var rStack = new StackPanel { Spacing = 12 };
+
+				var headerGrid = new Grid { ColumnSpacing = 10 };
+				headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+				headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+				headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+				var titleStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+				titleStack.Children.Add(new TextBlock
+				{
+					Text = Loc.T("独立变速与变调工作台"),
+					FontSize = 15,
+					FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+					VerticalAlignment = VerticalAlignment.Center
+				});
+				titleStack.Children.Add(new Border
+				{
+					CornerRadius = new CornerRadius(6),
+					Padding = new Thickness(8, 2, 8, 2),
+					Background = new SolidColorBrush(Color.FromArgb(42, 99, 102, 241)),
+					VerticalAlignment = VerticalAlignment.Center,
+					Child = new TextBlock
+					{
+						Text = Loc.T("高保真 WSOLA"),
+						FontSize = 11,
+						FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+						Foreground = new SolidColorBrush(Color.FromArgb(255, 165, 180, 252))
+					}
+				});
+				Grid.SetColumn(titleStack, 0);
+				headerGrid.Children.Add(titleStack);
+
+				var actionStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+				var resetRadiusBtn = new Button
+				{
+					Content = Loc.T("归位原速原调 (1.00x / 0 st)"),
+					CornerRadius = new CornerRadius(8),
+					Padding = new Thickness(12, 6, 12, 6)
+				};
+				var applySpatialBtn = new Button
+				{
+					Content = Loc.T("✨ 应用空间与变速到音轨"),
+					CornerRadius = new CornerRadius(8),
+					Padding = new Thickness(14, 6, 14, 6)
+				};
+				if (Application.Current?.Resources != null
+					&& Application.Current.Resources.TryGetValue("AccentButtonStyle", out object? accentStyleObj)
+					&& accentStyleObj is Style accentStyle)
+				{
+					applySpatialBtn.Style = accentStyle;
 				}
-				view = grid;
+				applySpatialBtn.Click += async (_, _) =>
+				{
+					if (ViewModel != null)
+					{
+						await ViewModel.ApplyDspCommand.ExecuteAsync(null);
+					}
+				};
+				actionStack.Children.Add(resetRadiusBtn);
+				actionStack.Children.Add(applySpatialBtn);
+				Grid.SetColumn(actionStack, 2);
+				headerGrid.Children.Add(actionStack);
+				rStack.Children.Add(headerGrid);
+
+				var rGrid = new Grid { ColumnSpacing = 20 };
+				rGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+				rGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+				double initSpeed = ViewModel?.SpeedRatio ?? 1.0;
+				var speedCol = new StackPanel { Spacing = 4 };
+				var speedHdr = new Grid();
+				speedHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+				speedHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+				speedHdr.Children.Add(new TextBlock
+				{
+					Text = Loc.T("播放倍速 (保调时间拉伸 0.50x – 2.00x)"),
+					FontSize = 12.5,
+					VerticalAlignment = VerticalAlignment.Center
+				});
+				var speedValTb = new TextBlock
+				{
+					Text = $"{initSpeed:F2}x",
+					FontSize = 12.5,
+					FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+					VerticalAlignment = VerticalAlignment.Center
+				};
+				Grid.SetColumn(speedValTb, 1);
+				speedHdr.Children.Add(speedValTb);
+				speedCol.Children.Add(speedHdr);
+
+				var speedSlider = new Slider
+				{
+					Minimum = 0.50,
+					Maximum = 2.00,
+					StepFrequency = 0.05,
+					Value = initSpeed
+				};
+				speedSlider.ValueChanged += (_, e) =>
+				{
+					speedValTb.Text = $"{e.NewValue:F2}x";
+					if (ViewModel != null)
+					{
+						ViewModel.SpeedRatio = e.NewValue;
+						ViewModel.Preview.LiveRadius.Speed = e.NewValue;
+					}
+				};
+				speedCol.Children.Add(speedSlider);
+				Grid.SetColumn(speedCol, 0);
+				rGrid.Children.Add(speedCol);
+
+				double initPitch = ViewModel?.PitchSemitones ?? 0.0;
+				var pitchCol = new StackPanel { Spacing = 4 };
+				var pitchHdr = new Grid();
+				pitchHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+				pitchHdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+				pitchHdr.Children.Add(new TextBlock
+				{
+					Text = Loc.T("音高移调 (保速升降半音 -12 – +12 st)"),
+					FontSize = 12.5,
+					VerticalAlignment = VerticalAlignment.Center
+				});
+				var pitchValTb = new TextBlock
+				{
+					Text = $"{initPitch:+0.0;-0.0;0.0} st",
+					FontSize = 12.5,
+					FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+					VerticalAlignment = VerticalAlignment.Center
+				};
+				Grid.SetColumn(pitchValTb, 1);
+				pitchHdr.Children.Add(pitchValTb);
+				pitchCol.Children.Add(pitchHdr);
+
+				var pitchSlider = new Slider
+				{
+					Minimum = -12.0,
+					Maximum = 12.0,
+					StepFrequency = 0.5,
+					Value = initPitch
+				};
+				pitchSlider.ValueChanged += (_, e) =>
+				{
+					pitchValTb.Text = $"{e.NewValue:+0.0;-0.0;0.0} st";
+					if (ViewModel != null)
+					{
+						ViewModel.PitchSemitones = e.NewValue;
+						ViewModel.Preview.LiveRadius.PitchSemitones = e.NewValue;
+					}
+				};
+				pitchCol.Children.Add(pitchSlider);
+				Grid.SetColumn(pitchCol, 1);
+				rGrid.Children.Add(pitchCol);
+
+				resetRadiusBtn.Click += (_, _) =>
+				{
+					speedSlider.Value = 1.0;
+					pitchSlider.Value = 0.0;
+				};
+
+				rStack.Children.Add(rGrid);
+				_editorRadiusCard.Child = rStack;
+				RefreshEditorSpatialCardTheme(ResolveIsEditorDark());
+				stack.Children.Add(_editorRadiusCard);
+
+				_editorSpatialHost.Content = stack;
+				view = _editorSpatialHost;
 				break;
 			}
 			case "vst":
 			{
-				var grid = new Grid();
+				var vstHost = new Grid
+				{
+					HorizontalAlignment = HorizontalAlignment.Stretch,
+					VerticalAlignment = VerticalAlignment.Stretch
+				};
 				if (VstPanel != null)
 				{
-					VstPanel.MinHeight = 240.0;
+					if (VstPanel.Parent is Panel oldParent)
+					{
+						oldParent.Children.Remove(VstPanel);
+					}
+					VstPanel.MaxWidth = double.PositiveInfinity;
+					VstPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
 					VstPanel.VerticalAlignment = VerticalAlignment.Stretch;
-					grid.Children.Add(VstPanel);
+					VstPanel.Margin = new Thickness(0);
+					vstHost.Children.Add(VstPanel);
 				}
-				view = grid;
+				view = vstHost;
 				break;
 			}
-			default: // "waveform"
+			default: // "waveform" (merged with Fade & Normalize)
 			{
 				var grid = new Grid { RowSpacing = 10.0 };
 				grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 				grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.0, GridUnitType.Star) });
+				grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 				if (InfoPanel != null)
 				{
 					InfoPanel.VerticalAlignment = VerticalAlignment.Stretch;
@@ -1653,12 +1904,21 @@ public sealed class EditorPage : Page, IComponentConnector
 					Grid.SetRow(_waveformSectionGrid, 1);
 					grid.Children.Add(_waveformSectionGrid);
 				}
+				if (FadePanel != null)
+				{
+					FadePanel.MaxWidth = double.PositiveInfinity;
+					FadePanel.HorizontalAlignment = HorizontalAlignment.Stretch;
+					FadePanel.VerticalAlignment = VerticalAlignment.Top;
+					Grid.SetRow(FadePanel, 2);
+					grid.Children.Add(FadePanel);
+				}
 				view = grid;
 				break;
 			}
 		}
 
 		_editorCategoryViews[key] = view;
+		FurinaPlayer.UI.Helpers.UiLocalizer.LocalizeTree(view);
 		return view;
 	}
 
@@ -1676,12 +1936,14 @@ public sealed class EditorPage : Page, IComponentConnector
 		}
 
 		bool manageOwnScroll = string.Equals(normalized, "insight", StringComparison.OrdinalIgnoreCase)
-			|| string.Equals(normalized, "eq", StringComparison.OrdinalIgnoreCase);
+			|| string.Equals(normalized, "eq", StringComparison.OrdinalIgnoreCase)
+			|| string.Equals(normalized, "effects", StringComparison.OrdinalIgnoreCase);
 		_editorWorkbenchHost.VerticalScrollBarVisibility = manageOwnScroll ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
 		_editorWorkbenchHost.VerticalScrollMode = manageOwnScroll ? ScrollMode.Disabled : ScrollMode.Auto;
 
 		FrameworkElement view = GetOrCreateEditorCategoryView(normalized);
 		_editorWorkbenchHost.Content = view;
+		FurinaPlayer.UI.Helpers.UiLocalizer.LocalizeTree(view);
 		_editorWorkbenchHost.ChangeView(null, 0.0, null, disableAnimation: true);
 
 		ApplyEditorLiquidGlassOnPanels(isDark);
@@ -1694,6 +1956,12 @@ public sealed class EditorPage : Page, IComponentConnector
 		if (ReferenceEquals(view, _paramEqHost))
 		{
 			_editorParamEqControl?.UpdateTheme(isDark);
+			return;
+		}
+		if (ReferenceEquals(view, _editorSpatialHost))
+		{
+			_editorNeoverbControl?.SyncFromProcessor();
+			RefreshEditorSpatialCardTheme(isDark);
 			return;
 		}
 
@@ -1858,8 +2126,19 @@ public sealed class EditorPage : Page, IComponentConnector
 
 		if (PreviewPlayButton != null)
 		{
-			PreviewPlayButton.CornerRadius = new CornerRadius(14.0);
+			PreviewPlayButton.Width = 38;
+			PreviewPlayButton.Height = 38;
+			PreviewPlayButton.Padding = new Thickness(0);
+			PreviewPlayButton.CornerRadius = new CornerRadius(12.0);
 			LiquidGlassEngine.AttachInteractiveLiquidGlass(PreviewPlayButton, LiquidGlassVariant.AccentLensed, isDark, enablePointerTracking: true);
+		}
+		if (_previewStopButton != null)
+		{
+			_previewStopButton.Width = 38;
+			_previewStopButton.Height = 38;
+			_previewStopButton.Padding = new Thickness(0);
+			_previewStopButton.CornerRadius = new CornerRadius(12.0);
+			FluentIconFactory.SetButtonFluentIcon(_previewStopButton, FluentIconKind.Stop, null, 20);
 		}
 	}
 
@@ -1933,6 +2212,7 @@ public sealed class EditorPage : Page, IComponentConnector
 		RefreshEditorSidebarVisuals(isDark);
 		_insightProControl?.UpdateTheme(isDark);
 		_editorParamEqControl?.UpdateTheme(isDark);
+		RefreshEditorSpatialCardTheme(isDark);
 	}
 
 	private bool IsPanelHeader(DependencyObject obj)
@@ -1996,7 +2276,8 @@ public sealed class EditorPage : Page, IComponentConnector
 		if (root == null
 			|| root is InsightProWorkbenchControl
 			|| root is ParametricEqWorkbenchControl
-			|| root is ParametricEqCurveControl)
+			|| root is ParametricEqCurveControl
+			|| root is NeoverbWorkbenchControl)
 		{
 			return;
 		}
@@ -2012,10 +2293,11 @@ public sealed class EditorPage : Page, IComponentConnector
 				continue;
 			}
 
-			// InsightProWorkbenchControl, ParametricEqWorkbenchControl, and ParametricEqCurveControl manage their own internal DAW / EQ themes
+			// InsightProWorkbenchControl, ParametricEqWorkbenchControl, ParametricEqCurveControl, and NeoverbWorkbenchControl manage their own internal DAW / studio themes
 			if (child is InsightProWorkbenchControl
 				|| child is ParametricEqWorkbenchControl
-				|| child is ParametricEqCurveControl)
+				|| child is ParametricEqCurveControl
+				|| child is NeoverbWorkbenchControl)
 			{
 				continue;
 			}
@@ -2306,11 +2588,11 @@ public sealed class EditorPage : Page, IComponentConnector
 			if (child is Button btn)
 			{
 				string text = btn.Content as string ?? "";
-				bool isUiBtn = text.Contains("界面");
+				bool isUiBtn = text.Contains("界面") || text.Contains(Loc.T("界面"));
 				bool alreadyUpgraded = false;
 				if (btn.Content is StackPanel spCheck)
 				{
-					isUiBtn = spCheck.Children.Any(c => c is TextBlock tb && tb.Text.Contains("界面"));
+					isUiBtn = spCheck.Children.Any(c => c is TextBlock tb && (tb.Text.Contains("界面") || tb.Text.Contains(Loc.T("界面"))));
 					alreadyUpgraded = isUiBtn
 						&& spCheck.Children.Count >= 2
 						&& spCheck.Children[0] is not FontIcon
@@ -2327,7 +2609,7 @@ public sealed class EditorPage : Page, IComponentConnector
 						var icon = FluentIconFactory.Create(FluentIconKind.VstPlugin, 14);
 						var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
 						panel.Children.Add(icon);
-						panel.Children.Add(new TextBlock { Text = "界面", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
+						panel.Children.Add(new TextBlock { Text = Loc.T("界面"), FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
 						btn.Content = panel;
 					}
 				}
@@ -2425,6 +2707,7 @@ public sealed class EditorPage : Page, IComponentConnector
 		if (wasPlaying
 			&& ViewModel.ActiveVst3Plugins.Count == 0
 			&& !ViewModel.ReverbEnabled
+			&& !ViewModel.Preview.LiveNeoverb.Enabled
 			&& !ViewModel.HasActiveParametricEq
 			&& !ViewModel.Equalizer.Gains.Any(g => Math.Abs(g) > 0.01))
 		{
@@ -2499,7 +2782,7 @@ public sealed class EditorPage : Page, IComponentConnector
 			Vst3EditorWindow? opened = Vst3EditorWindow.Open(tag.Path, sampleRate, 2, out string error);
 			if (opened == null)
 			{
-				ViewModel.Vst3StatusText = "打开插件界面失败：" + error;
+				ViewModel.Vst3StatusText = Loc.F("打开插件界面失败：{0}", error);
 				return;
 			}
 			_editorVstWindow = opened;
@@ -2512,11 +2795,11 @@ public sealed class EditorPage : Page, IComponentConnector
 				SyncVstListItemControls(tag);
 				ApplyVst3ToEditorPreview();
 			}
-			ViewModel.Vst3StatusText = "已打开插件原生界面：" + tag.Name + "（效果组，参数实时生效）";
+			ViewModel.Vst3StatusText = Loc.F("已打开插件原生界面：{0}（效果组，参数实时生效）", tag.Name);
 		}
 		catch (Exception ex)
 		{
-			ViewModel.Vst3StatusText = "打开插件界面异常：" + ex.Message;
+			ViewModel.Vst3StatusText = Loc.F("打开插件界面异常：{0}", ex.Message);
 		}
 	}
 
@@ -2536,8 +2819,8 @@ public sealed class EditorPage : Page, IComponentConnector
 			if (vst3PluginState != null)
 			{
 				ViewModel.Vst3StatusText = vst3PluginState.IsActive
-					? "已关闭《" + vst3PluginState.Name + "》插件界面（插件保持启用，预览与导出继续生效）"
-					: "已关闭《" + vst3PluginState.Name + "》插件界面";
+					? Loc.F("已关闭《{0}》插件界面（插件保持启用，预览与导出继续生效）", vst3PluginState.Name)
+					: Loc.F("已关闭《{0}》插件界面", vst3PluginState.Name);
 			}
 		}
 	}
@@ -2565,6 +2848,7 @@ public sealed class EditorPage : Page, IComponentConnector
 		_previewTimer.Stop();
 		ViewModel?.Preview.Stop();
 		CloseEditorVstWindow();
+		ViewModel?.ReleaseBuffersIfUnmodified();
 	}
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2409")]
@@ -2744,7 +3028,8 @@ public sealed class EditorPage : Page, IComponentConnector
 			PreviewPlayButton.Click += OnPreviewPlayClick;
 			break;
 		case 52:
-			target.As<Button>().Click += OnPreviewStopClick;
+			_previewStopButton = target.As<Button>();
+			_previewStopButton.Click += OnPreviewStopClick;
 			break;
 		case 53:
 			target.As<Button>().Click += OnOpenClick;

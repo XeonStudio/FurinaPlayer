@@ -220,8 +220,21 @@ public sealed class LiquidGlassBorder : UserControl
 		double opacityScale = Math.Clamp(GlassOpacity / 0.80, 0.55, 1.15);
 
 		_outerGlassBorder.CornerRadius = CornerRadius;
-		_outerGlassBorder.Background = LiquidGlassEngine.CreateSurfaceBrush(Variant, isDark, opacityScale, _pointerNorm);
+		bool useBackdropBrush = LiquidGlassEngine.ActiveThemeMode == "liquid-glass" || LiquidGlassEngine.ActiveThemeMode == "acrylic";
+		_outerGlassBorder.Background = useBackdropBrush
+			? LiquidGlassEngine.CreateBackdropGlassBrush(Variant, isDark, opacityScale)
+			: LiquidGlassEngine.CreateSurfaceBrush(Variant, isDark, opacityScale, _pointerNorm);
 		_outerGlassBorder.BorderBrush = LiquidGlassEngine.CreateSpecularRimBrush(Variant, isDark, _isHovered, Variant == LiquidGlassVariant.AccentLensed, _pointerNorm);
+		if (_outerGlassBorder.Shadow is ThemeShadow ts && LiquidGlassEngine.ShadowReceiverElement is UIElement receiver && !ts.Receivers.Contains(receiver) && !ReferenceEquals(receiver, _outerGlassBorder))
+		{
+			try
+			{
+				ts.Receivers.Add(receiver);
+			}
+			catch
+			{
+			}
+		}
 
 		_presenter.Margin = Padding;
 		_presenter.Content = Content;

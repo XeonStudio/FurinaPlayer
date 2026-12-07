@@ -3,7 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using SkiaSharp;
 using SkiaSharp.Views.Windows;
-using SonicWave.Audio.Dsp;
+using FurinaPlayer.Audio.Dsp;
 
 namespace FurinaPlayer.UI.Controls;
 
@@ -87,8 +87,8 @@ public sealed class SdmNtfCurveControl : UserControl
 		float width = e.Info.Width;
 		float height = e.Info.Height;
 
-		// Fluent clean white background
-		canvas.Clear(new SKColor(255, 255, 255, 255));
+		// Translucent frosted canvas so wallpaper shows through
+		canvas.Clear(new SKColor(255, 255, 255, 115));
 
 		if (width <= 60f || height <= 60f) return;
 

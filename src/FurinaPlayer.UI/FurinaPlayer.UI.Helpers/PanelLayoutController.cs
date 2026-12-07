@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
+using FurinaPlayer.Core.Services;
 
 namespace FurinaPlayer.UI.Helpers;
 
@@ -73,7 +74,7 @@ public sealed class PanelLayoutController
 			Maximum = _maxWidth,
 			StepFrequency = 10.0,
 			Value = panel.Width,
-			Header = "宽度"
+			Header = Loc.T("宽度")
 		};
 		Slider heightSlider = new Slider
 		{
@@ -81,7 +82,7 @@ public sealed class PanelLayoutController
 			Maximum = _maxHeight,
 			StepFrequency = 10.0,
 			Value = panel.Height,
-			Header = "高度"
+			Header = Loc.T("高度")
 		};
 		StackPanel stackPanel = new StackPanel
 		{
@@ -89,7 +90,7 @@ public sealed class PanelLayoutController
 		};
 		stackPanel.Children.Add(new TextBlock
 		{
-			Text = "设置面板的宽度与高度（像素），拖动右下角或在此输入数值调整大小",
+			Text = Loc.T("设置面板的宽度与高度（像素），拖动右下角或在此输入数值调整大小"),
 			TextWrapping = TextWrapping.Wrap,
 			Opacity = 0.75,
 			FontSize = 12.0
@@ -100,8 +101,8 @@ public sealed class PanelLayoutController
 		{
 			Title = title,
 			Content = stackPanel,
-			PrimaryButtonText = "确定",
-			CloseButtonText = "取消",
+			PrimaryButtonText = Loc.T("确定"),
+			CloseButtonText = Loc.T("取消"),
 			XamlRoot = root
 		}.ShowAsync() == ContentDialogResult.Primary)
 		{
