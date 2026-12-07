@@ -4,7 +4,7 @@
 
 # FurinaPlayer
 
-**基于 WinUI 3 与 .NET 8 的全格式无损音乐播放器 · 专业级实时 DSP · 音频编辑与工具箱 · 芙宁娜桌面看板娘**
+基于 WinUI 3 和 .NET 8 开发的 Windows 本地及流媒体无损音乐播放器，集成实时 DSP 处理、音频编辑、加密格式转换以及桌面看板娘。
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
@@ -15,35 +15,25 @@
 
 ---
 
-## ✨ 近期更新亮点（v1.34.02.0004.1207 · 2026-12-07）
+## 更新说明（v1.34.02.0004.1207 · 2026-12-07）
 
-- **🌍 全界面 8 语言深度本地化（zh-CN / zh-TW / en-US / fr-FR / ru-RU / es-ES / ja-JP / ko-KR）**
-  - 完成全应用主视图、二级工作台、设置预设、32 种音效/SRC 滤波器描述、临床听力检测分级结论、流媒体二级菜单与报错弹窗的全面 8 语言适配，同步升级 XBF 动态文本本地化与关于页多语言刷新。
-- **🧩 VST3 效果器机架多实例并发 & 稳定化修复**
-  - 解除 VST3 机架同时仅能启用单个插件的限制，支持多款 VST3 插件串联并发处理音乐播放，并修复流媒体「清空」历史搜索重启后复现的问题。
-- **⚡ 工具箱大批量格式转换防卡死与听力检测滑块优化**
-  - 优化工具箱「格式转换」大量文件导入与调度时的主线程响应，消除界面卡死；修复「听力检测与黄金听感」听阈滑块拖动时页面跟随平移的问题。
+- 补全了 8 种语言（简体中文、繁体中文、English、Français、Русский、Español、日本語、한국어）的界面本地化，覆盖主页面、DSP 二级工作台、主题预设说明、32 种音效和 SRC 滤波器描述、听力检测评估结论、流媒体二级菜单以及各类报错提示，并更新了设置中的关于页内容。
+- 移除了 VST3 效果器机架的单插件启用限制，现在可以同时挂载并串联运行多个 VST3 插件。
+- 修复了流媒体模块点击「清空」历史搜索后，重启软件时历史记录重新出现的问题。
+- 优化了工具箱批量格式转换的文件导入与任务调度逻辑，避免一次性导入大量文件时界面卡死。
+- 修复了「听力检测与黄金听感」中拖动 50-85 dB HL 听阈滑块时页面跟随平移的问题。
 
-- **🧩 音频编辑器 VST3 效果架路由修复 & LOH 内存优化**
-  - 修复点击「VST3 效果架」侧栏页签时错误回落到波形编辑页面的问题。
-  - 重构 `AudioEditService.LoadWav/ExportWav` 为 64 KB SOH 分块读写，消除高解析音频解码时 `List<float>` 倍增扩容导致的 3 倍大对象堆（LOH）峰值放大，并在 `EditorViewModel` 切换音轨、限制撤回栈上限（256 MB）及离开编辑器未修改时及时释放 PCM 缓存与压缩 LOH。
+### 此前主要版本记录（v1.31 - v1.33）
 
-- **🎧 OPRA 600 耳机知识库 & Mix Assistant V2**
-  - 按佩戴方式、发音单元、调音风格各收录 200 款热门与旗舰耳机参数；重构 Mix Assistant 智能混音平衡，增强曲风自动识别、耳机风格匹配与防削波保护。
-- **🏠 ECHO 风格主页重构 & 独立曲库视图**
-  - 首页拆分为独立「首页 / 专辑 / 歌曲 / 音乐收藏」一级菜单：首页支持实时同步正在播放封面/曲目/格式与双语歌词、听歌热力图与艺人排行；歌曲页支持“喜欢”收藏，“音乐收藏”支持鼠标拖拽自定义排序。
-- **🎛️ 音频编辑器 & 实时 DSP 全面升级**
-  - **WSOLA 无失真变速变调**：替换原有倍速实现，显著降低音乐倍速播放与编辑器变调失真；底部播控栏“更多”菜单新增倍速、变调滑块、睡眠定时器及独立音量滑块。
-  - **空间声场工作台 & 32 种实时音效**：重构「效果器与 DSP 设置 → 虚拟声场」及编辑器「空间与变速」，实时预览即时生效；新增 32 种实时音效。
-  - **Insight Pro Spectrum 重构 & 波形合并**：升级至 `8192` 点 Blackman-Harris FFT，支持 Pink `+3 dB/oct` / `Flat 0 dB/oct` 斜率切换与音高音名指示；合并淡入淡出与标准化至「波形编辑与响度」。
-- **🧰 工具箱工作台 & 听力检测与黄金听感**
-  - 原“格式转换”升级为「工具箱」，采用与 DSP 设置一致的亮暗自适应分组侧栏，集成「格式转换」「批量标签工作台」与纯音测听「听力检测与黄金听感」（自动生成听力图并联动 EQ 补偿曲线）。
-- **🛠️ 检查与修复助手、设置与性能深度优化**
-  - 新增「检查与修复」助手（播放状态检查、兼容性审计、排障向导、重置音频设置）；修复设置页打开卡顿、内存占用过高、LibVLC 延迟初始化、PowerPoint 歌词全屏铺满、桌宠全系统/自定义字体与动态壁纸（测试版）等功能。
+- 修复音频编辑器点击「VST3 效果架」侧栏页签时的路由回落问题，并将 `AudioEditService.LoadWav/ExportWav` 改为 64 KB 分块读写以降低大文件解码时的内存峰值。
+- 接入 OPRA 600 耳机数据库与 Mix Assistant V2，按佩戴方式、单元类型与调音风格收录耳机校准参数，用于自动匹配和防削波平衡。
+- 将首页拆分为独立的「首页 / 专辑 / 歌曲 / 音乐收藏」视图，支持听歌热力图、艺人排行与收藏拖拽排序。
+- 使用 WSOLA 替代原有倍速算法来减少变速和变调失真；并将频谱分析升级为 8192 点 Blackman-Harris FFT。
+- 将格式转换页整合为「工具箱」，加入批量标签整理与纯音测听「听力检测与黄金听感」，同时在设置中提供「检查与修复」排障工具。
 
 ---
 
-## 🖼️ 看板娘与歌词气泡预览
+## 桌面看板娘与歌词气泡
 
 <div align="center">
 
@@ -61,23 +51,23 @@
 
 ---
 
-## 🚀 核心功能特性
+## 功能概览
 
-| 模块 | 核心能力 |
+| 模块 | 说明 |
 | :--- | :--- |
-| **高保真播放引擎** | 基于 LibVLC + NAudio（WASAPI 共享/独占 / ASIO），畅播 FLAC、APE、WAV、DSD、ALAC、AAC、MP3、OGG 等全格式，支持记忆进度、无缝播放与播放顺序记忆 |
-| **专业级 DSP 机架** | 10 段参量均衡器 + Mix Assistant V2、OPRA 耳机校准（700+ 厂商 / 6,000+ 型号）、空间声场工作台、32 种实时音效、压限器、多阶重采样与 PCM→DSD 调制 |
-| **音频编辑与分析** | 实时波形编辑与响度（裁剪/淡入淡出/标准化）、8192 点 Insight Pro 频谱与相位分析、WSOLA 实时变速变调试听 |
-| **工具箱与听力检测** | NCM / MGG / KGM 等加密音频解密与批量无损转码、批量标签与文件整理工作台、医院级多频点纯音听力检测与 EQ 补偿联动 |
-| **曲库、流媒体与看板娘** | SQLite / EF Core 本地曲库、拖拽排序音乐收藏、多线程完整性补齐、动态壁纸、PowerPoint 全屏歌词主题、全系统/自定义字体芙宁娜桌面宠物 |
+| 播放引擎 | 基于 LibVLC 与 NAudio（支持 WASAPI 共享/独占与 ASIO），可播放 FLAC、APE、WAV、DSD、ALAC、AAC、MP3、OGG 等格式，保留播放进度、无缝切换与播放模式记忆。 |
+| DSP 与效果器 | 提供 10 段参量均衡器、Mix Assistant V2、OPRA 耳机校准（700+ 厂商 / 6,000+ 型号）、空间声场工作台、32 种实时音效、压限器、多阶重采样、PCM 转 DSD 以及多实例并发 VST3 机架。 |
+| 音频编辑与分析 | 支持波形裁剪、淡入淡出与响度标准化，内置 8192 点频谱与相位分析，以及 WSOLA 实时变速变调试听。 |
+| 工具箱 | 支持 NCM、MGG、KGM 等私有加密音频解密与批量无损转码，提供批量标签整理，以及可联动生成 EQ 补偿曲线的纯音听力检测。 |
+| 曲库、流媒体与桌面宠物 | 基于 SQLite / EF Core 管理本地曲库与自定义排序收藏，支持多线程元数据补全、动态壁纸、全屏歌词主题以及可自定义字体的芙宁娜桌面宠物。 |
 
 ---
 
-## 📦 下载与运行
+## 下载与运行
 
-1. 前往 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下载最新的 `FurinaPlayer-v1.34.02.0004.1207-win-x64.zip`。
-2. 解压后直接双击运行 `FurinaPlayer.exe`（已包含自包含运行时，无需额外安装）。
-3. **系统要求**：Windows 10 1809（Build 17763）或 Windows 11，64 位（x64）系统。
+1. 从 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下载 `FurinaPlayer-v1.34.02.0004.1207-win-x64.zip`。
+2. 解压后直接运行 `FurinaPlayer.exe`（已打包自包含运行时，无需额外安装 .NET 环境）。
+3. 系统要求：Windows 10 1809（Build 17763）或 Windows 11，64 位（x64）。
 
 ### 从源码构建
 
@@ -85,23 +75,23 @@
 # 编译 Release x64 主程序
 dotnet build src\FurinaPlayer\FurinaPlayer.csproj -c Release -p:Platform=x64
 
-# 运行全部单元测试（270 项）
+# 运行单元测试（270 项）
 dotnet run --project src\FurinaPlayerDspTests\FurinaPlayerDspTests.csproj -c Release -p:Platform=x64
 ```
 
 ---
 
-## 🗂️ 工程结构
+## 工程结构
 
-- `src/FurinaPlayer`：WinUI 3 主程序入口、窗口管理、系统托盘与芙宁娜桌面宠物（`FurinaPetWindow`）
-- `src/FurinaPlayer.UI`：页面（首页/专辑/歌曲/音乐收藏、正在播放、音频编辑、DSP 机架、工具箱、设置）与 ViewModel
-- `src/FurinaPlayer.Core`：曲库管理、元数据/封面/歌词服务、多语言本地化与设置持久化
-- `src/FurinaPlayer.Audio`：NAudio / LibVLC 音频引擎与全套纯自研 DSP 处理器（含 WSOLA、Mix Assistant V2、空间声场、8192 点频谱）
-- `src/FurinaPlayerDspTests`：DSP 与核心功能自动化测试套件（247 / 247 通过）
+- `src/FurinaPlayer`：WinUI 3 主程序入口、窗口管理、系统托盘与桌面宠物（`FurinaPetWindow`）
+- `src/FurinaPlayer.UI`：界面页面（首页、曲库、正在播放、音频编辑、DSP 机架、工具箱、设置）与 ViewModel
+- `src/FurinaPlayer.Core`：曲库管理、元数据/封面/歌词服务、8 语言本地化词库与设置持久化
+- `src/FurinaPlayer.Audio`：NAudio / LibVLC 音频引擎、VST3 宿主及全套 DSP 处理器
+- `src/FurinaPlayerDspTests`：DSP 与核心功能自动化测试套件（270 / 270 通过）
 
 ---
 
-## 🧩 开源组件与接口致谢
+## 开源组件与接口致谢
 
 | 组件 / 接口 | 用途 | 仓库 / 主页 |
 | :--- | :--- | :--- |
@@ -115,9 +105,3 @@ dotnet run --project src\FurinaPlayerDspTests\FurinaPlayerDspTests.csproj -c Rel
 | MathNet.Numerics & LiveChartsCore | 信号分析与频谱波形图表 | [mathnet/mathnet-numerics](https://github.com/mathnet/mathnet-numerics) |
 | FFmpeg | 批量音频格式转换与动态壁纸解码 | [ffmpeg.org](https://ffmpeg.org/) |
 | LRCLIB / 网易云 / QQ 音乐 / Apple Music | 在线歌词、元数据与高清封面检索 | [lrclib.net](https://lrclib.net/) |
-
----
-
-## 📄 许可证
-
-本项目基于 [Apache License 2.0](LICENSE) 开源。
