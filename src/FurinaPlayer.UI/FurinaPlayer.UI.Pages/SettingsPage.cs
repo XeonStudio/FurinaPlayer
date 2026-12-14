@@ -101,7 +101,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		("QQ 音乐元数据与封面接口（非官方）", "https://y.qq.com/"),
 		("Apple Music / iTunes Search API", "https://itunes.apple.com/"),
 		("VST3 SDK（Steinberg，接口规范参考）", "https://steinbergmedia.github.io/vst3_dev_portal/"),
-		("VST3 插件模拟宿主（自研，尚未加载真实插件）", "https://github.com/steinbergmedia/vst3_public_sdk")
+		("VST3 多实例并发宿主（Steinberg VST3 SDK 原生插件挂载）", "https://steinbergmedia.github.io/vst3_public_sdk")
 	};
 
 	[GeneratedCode("Microsoft.UI.Xaml.Markup.Compiler", " 3.0.0.2409")]
@@ -194,6 +194,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			_lastLoadedLanguage = curLang;
 		}
 		ApplySettingsLiquidGlass(force: !_sidebarLayoutBuilt);
+		UpdateAboutSection();
 		UpdateResponsiveLayout(ActualWidth);
 	}
 
@@ -728,12 +729,24 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			LiquidGlassEngine.AttachInteractiveLiquidGlass(_settingsSidebarBorder, LiquidGlassVariant.Regular, isDark, enablePointerTracking: true);
 			foreach (var item in _sidebarNavItems)
 			{
-				if (item.Card is Border b && !IsAudioSectionTitle(item.Title))
+				if (item.Card is Border b)
 				{
+					if (b.BorderThickness == default) b.BorderThickness = new Thickness(1);
+					if (b.Background == null || (b.Background is SolidColorBrush scb && scb.Color.A == 0))
+					{
+						b.Background = new SolidColorBrush(isDark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(145, 255, 255, 255));
+					}
 					LiquidGlassEngine.AttachInteractiveLiquidGlass(b, LiquidGlassVariant.Regular, isDark, enablePointerTracking: true);
 				}
 			}
-			UpdateSidebarNavHighlight(_activeSidebarNavIndex, isDark);
+			if (!string.IsNullOrWhiteSpace(_sidebarSearchBox?.Text))
+			{
+				FilterSettingsCardsByQuery(_sidebarSearchBox.Text);
+			}
+			else
+			{
+				UpdateSidebarNavHighlight(_activeSidebarNavIndex, isDark);
+			}
 			return;
 		}
 
@@ -777,12 +790,21 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			_outerSettingsContainer?.Children.Remove(_aboutCardBorder);
 			collectedCards.Remove(_aboutCardBorder);
 		}
+		var aboutCardFallback = _aboutCardBorder ?? collectedCards.FirstOrDefault(c =>
+		{
+			string t = ExtractCardSectionTitle(c);
+			return t.Equals("关于", StringComparison.OrdinalIgnoreCase) || t.Equals("About", StringComparison.OrdinalIgnoreCase);
+		});
+		if (aboutCardFallback != null)
+		{
+			collectedCards.Remove(aboutCardFallback);
+		}
 		_backupResetCard ??= CreateBackupAndResetCard(isDark);
 		collectedCards.Remove(_backupResetCard);
 		collectedCards.Add(_backupResetCard);
-		if (_aboutCardBorder != null)
+		if (aboutCardFallback != null)
 		{
-			collectedCards.Add(_aboutCardBorder);
+			collectedCards.Add(aboutCardFallback);
 		}
 
 		if (saveResetPanel != null && saveResetPanel.Parent is Panel oldParent)
@@ -793,8 +815,8 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		_cardsStackPanel = new StackPanel
 		{
 			Spacing = 18,
-			Padding = new Thickness(4, 4, 20, 32),
-			MaxWidth = 960,
+			Padding = new Thickness(0, 0, 0, 20),
+			MaxWidth = double.PositiveInfinity,
 			HorizontalAlignment = HorizontalAlignment.Stretch,
 			Background = new SolidColorBrush(Colors.Transparent)
 		};
@@ -802,33 +824,44 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		_sidebarNavItems.Clear();
 		foreach (var card in collectedCards)
 		{
-			string cardTitle = ExtractCardSectionTitle(card);
-			bool isAudioCard = IsAudioSectionTitle(cardTitle);
 			if (card is Border b)
 			{
 				b.CornerRadius = new CornerRadius(16);
 				b.Margin = new Thickness(0);
 				b.HorizontalAlignment = HorizontalAlignment.Stretch;
 				b.MaxWidth = double.PositiveInfinity;
-				if (!isAudioCard)
+				b.Padding = new Thickness(24, 20, 24, 20);
+				if (b.BorderThickness == default)
 				{
-					if (b.Padding.Left < 16)
-					{
-						b.Padding = new Thickness(22, 18, 22, 18);
-					}
-					LiquidGlassEngine.AttachInteractiveLiquidGlass(b, LiquidGlassVariant.Regular, isDark, enablePointerTracking: true);
+					b.BorderThickness = new Thickness(1);
 				}
+				if (b.Background == null || (b.Background is SolidColorBrush scb && scb.Color.A == 0))
+				{
+					b.Background = new SolidColorBrush(isDark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(145, 255, 255, 255));
+				}
+				LiquidGlassEngine.AttachInteractiveLiquidGlass(b, LiquidGlassVariant.Regular, isDark, enablePointerTracking: true);
 			}
 			_cardsStackPanel.Children.Add(card);
 		}
+
+		var rightHostGrid = new Grid
+		{
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			VerticalAlignment = VerticalAlignment.Top,
+			Background = new SolidColorBrush(Colors.Transparent)
+		};
+		rightHostGrid.Children.Add(_cardsStackPanel);
 
 		_rightCardsScrollViewer = new ScrollViewer
 		{
 			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
 			HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-			Padding = new Thickness(6, 12, 12, 16),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			HorizontalContentAlignment = HorizontalAlignment.Stretch,
+			VerticalContentAlignment = VerticalAlignment.Top,
+			Padding = new Thickness(10, 14, 24, 20),
 			Background = new SolidColorBrush(Colors.Transparent),
-			Content = _cardsStackPanel
+			Content = rightHostGrid
 		};
 
 		var sidebarGrid = new Grid { RowSpacing = 10 };
@@ -898,12 +931,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			navBtn.Click += (_, _) =>
 			{
 				UpdateSidebarNavHighlight(capturedIdx, LiquidGlassEngine.IsElementDarkTheme(this));
-				if (card.Visibility != Visibility.Visible) card.Visibility = Visibility.Visible;
-				card.StartBringIntoView(new BringIntoViewOptions
-				{
-					AnimationDesired = true,
-					VerticalAlignmentRatio = 0.03
-				});
+				_rightCardsScrollViewer?.ChangeView(null, 0, null, disableAnimation: true);
 			};
 			_sidebarNavItems.Add((navBtn, card, title));
 			_sidebarNavStack.Children.Add(navBtn);
@@ -990,14 +1018,22 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 	private void UpdateSidebarNavHighlight(int activeIndex, bool isDark)
 	{
+		if (_sidebarNavItems.Count == 0)
+		{
+			_activeSidebarNavIndex = 0;
+			return;
+		}
+
+		activeIndex = Math.Clamp(activeIndex, 0, _sidebarNavItems.Count - 1);
 		_activeSidebarNavIndex = activeIndex;
 		for (int i = 0; i < _sidebarNavItems.Count; i++)
 		{
-			var btn = _sidebarNavItems[i].NavBtn;
+			var item = _sidebarNavItems[i];
 			bool isActive = i == activeIndex;
-			btn.Background = isActive
+			item.NavBtn.Background = isActive
 				? new SolidColorBrush(isDark ? Color.FromArgb(62, 56, 189, 248) : Color.FromArgb(42, 37, 99, 235))
 				: new SolidColorBrush(Colors.Transparent);
+			item.Card.Visibility = isActive ? Visibility.Visible : Visibility.Collapsed;
 		}
 	}
 
@@ -1005,9 +1041,19 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 	{
 		string q = (query ?? string.Empty).Trim();
 		bool hasQuery = q.Length > 0;
+		if (!hasQuery)
+		{
+			foreach (var item in _sidebarNavItems)
+			{
+				item.NavBtn.Visibility = Visibility.Visible;
+			}
+			UpdateSidebarNavHighlight(_activeSidebarNavIndex, LiquidGlassEngine.IsElementDarkTheme(this));
+			return;
+		}
+
 		foreach (var item in _sidebarNavItems)
 		{
-			bool match = !hasQuery || ElementContainsText(item.Card, q);
+			bool match = ElementContainsText(item.Card, q);
 			item.Card.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
 			item.NavBtn.Visibility = match ? Visibility.Visible : Visibility.Collapsed;
 		}
@@ -1074,11 +1120,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 	{
 		if (card is Border cardBorder)
 		{
-			cardBorder.BorderThickness = new Thickness(0);
-			cardBorder.BorderBrush = new SolidColorBrush(Colors.Transparent);
-			cardBorder.Background = new SolidColorBrush(Colors.Transparent);
-			// 系统与窗口设置卡片外层 Padding=22 + 内层 StackPanel Padding=16 -> 总左缩进 38px
-			cardBorder.Padding = new Thickness(38, 18, 22, 18);
+			cardBorder.Padding = new Thickness(24, 20, 24, 20);
 			cardBorder.Margin = new Thickness(0);
 
 			if (cardBorder.Child is Panel rootPanel)
@@ -1093,6 +1135,35 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 						innerBorder.Padding = new Thickness(0);
 						innerBorder.Margin = new Thickness(0);
 					}
+				}
+			}
+		}
+
+		if (OutputModeCombo != null)
+		{
+			OutputModeCombo.MinWidth = 360;
+			OutputModeCombo.HorizontalAlignment = HorizontalAlignment.Left;
+		}
+		if (WasapiDeviceCombo != null)
+		{
+			WasapiDeviceCombo.MinWidth = 360;
+			WasapiDeviceCombo.HorizontalAlignment = HorizontalAlignment.Left;
+		}
+		if (AsioDeviceCombo != null)
+		{
+			AsioDeviceCombo.MinWidth = 360;
+			AsioDeviceCombo.HorizontalAlignment = HorizontalAlignment.Left;
+		}
+		if (card is Border audioB && audioB.Child is Panel rootP)
+		{
+			Panel spToScan = rootP;
+			if (rootP.Children.FirstOrDefault() is Border ib && ib.Child is Panel isp) spToScan = isp;
+			foreach (var ch in spToScan.Children)
+			{
+				if (ch is Slider sld)
+				{
+					sld.Width = 360;
+					sld.HorizontalAlignment = HorizontalAlignment.Left;
 				}
 			}
 		}
@@ -1568,7 +1639,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 				else if (tag == "AboutTechDetails" || (t.Contains("LibVLC", StringComparison.Ordinal) && t.Contains("DSP", StringComparison.Ordinal)) || t.Contains("OPRA 600", StringComparison.Ordinal))
 				{
 					tb.Tag = "AboutTechDetails";
-					tb.Text = Loc.T("均衡器与实时 DSP 采用独立实现的公开技术路线：含多实例 VST3 并发效果器机架、OPRA 600 耳机知识库与 Mix Assistant V2 智能混音平衡、WSOLA 无失真变速变调、空间声场工作台、8192 点 Insight Pro 频谱分析、32 种实时音效、纯音听力检测与 EQ 补偿联动、音频检查与修复助手、8 语言完整界面本地化、动态壁纸及芙宁娜桌面宠物。");
+					tb.Text = Loc.T("均衡器与实时 DSP 采用独立实现的公开技术路线：含多实例 VST3 并发效果器机架、OPRA 600 耳机知识库与 Mix Assistant V2 智能混音平衡、WSOLA 无失真变速变调、空间声场工作台、8192 点 Insight Pro 频谱分析、32 种实时音效、纯音听力检测与 EQ 补偿联动、音频检查与修复助手、8 语言完整界面本地化、动态壁纸及 6 套可切换角色桌面宠物。");
 				}
 			}
 			UpdateAboutTextBlocksRecursive(child);
@@ -2083,13 +2154,39 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		{
 			Name = "SystemAndWindowSettingsCard",
 			CornerRadius = new CornerRadius(16),
-			Margin = new Thickness(0, 0, 0, 16)
+			BorderThickness = new Thickness(1),
+			Margin = new Thickness(0)
 		};
 
-		var sp = new StackPanel { Spacing = 12, Padding = new Thickness(16) };
+		var sp = new StackPanel { Spacing = 10 };
+		Color rowBg = isDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(135, 255, 255, 255);
+		Color rowBorder = isDark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(36, 15, 23, 42);
+		Border MakeSettingRow(string title, string desc, UIElement rightControl)
+		{
+			var g = new Grid { ColumnSpacing = 16 };
+			g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			var txt = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+			txt.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.Medium, FontSize = 14 });
+			txt.Children.Add(new TextBlock { Text = desc, FontSize = 12, Opacity = 0.68, TextWrapping = TextWrapping.Wrap });
+			Grid.SetColumn(txt, 0);
+			Grid.SetColumn(rightControl as FrameworkElement ?? new Border(), 1);
+			g.Children.Add(txt);
+			g.Children.Add(rightControl);
+			return new Border
+			{
+				CornerRadius = new CornerRadius(12),
+				Padding = new Thickness(16, 12, 16, 12),
+				HorizontalAlignment = HorizontalAlignment.Stretch,
+				Background = new SolidColorBrush(rowBg),
+				BorderBrush = new SolidColorBrush(rowBorder),
+				BorderThickness = new Thickness(1),
+				Child = g
+			};
+		}
 
 		// Header
-		var headerPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+		var headerPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 4) };
 		headerPanel.Children.Add(FluentIconFactory.Create(FluentIconKind.Settings, 20));
 		headerPanel.Children.Add(new TextBlock
 		{
@@ -2101,18 +2198,9 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		sp.Children.Add(headerPanel);
 
 		// 0. 界面语言 (Language)
-		var langPanel = new Grid { ColumnSpacing = 12 };
-		langPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-		langPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		var langLabelPanel = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-		langLabelPanel.Children.Add(new TextBlock { Text = Loc.T("界面语言"), FontWeight = Microsoft.UI.Text.FontWeights.Medium, FontSize = 14 });
-		langLabelPanel.Children.Add(new TextBlock { Text = Loc.T("切换播放器所有界面与主题插件的显示语言"), FontSize = 12, Opacity = 0.72 });
-		Grid.SetColumn(langLabelPanel, 0);
-		langPanel.Children.Add(langLabelPanel);
-
 		var langCombo = new ComboBox
 		{
-			MinWidth = 170,
+			MinWidth = 180,
 			CornerRadius = new CornerRadius(10),
 			HorizontalAlignment = HorizontalAlignment.Right,
 			VerticalAlignment = VerticalAlignment.Center
@@ -2137,11 +2225,18 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 				}
 			}
 		};
-		Grid.SetColumn(langCombo, 1);
-		langPanel.Children.Add(langCombo);
-		sp.Children.Add(langPanel);
+		sp.Children.Add(MakeSettingRow(Loc.T("界面语言"), Loc.T("切换播放器所有界面与主题插件的显示语言"), langCombo));
 
 		// 1. 界面缩放 (UI Scale)
+		var scaleBox = new Border
+		{
+			CornerRadius = new CornerRadius(12),
+			Padding = new Thickness(16, 12, 16, 12),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			Background = new SolidColorBrush(rowBg),
+			BorderBrush = new SolidColorBrush(rowBorder),
+			BorderThickness = new Thickness(1)
+		};
 		var scalePanel = new StackPanel { Spacing = 6 };
 		var scaleHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
 		scaleHeader.Children.Add(new TextBlock { Text = Loc.T("界面缩放 (UI Scale)"), FontWeight = Microsoft.UI.Text.FontWeights.Medium, FontSize = 14 });
@@ -2158,7 +2253,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 		var scaleControls = new Grid { ColumnSpacing = 12 };
 		scaleControls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-		scaleControls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140, GridUnitType.Pixel) });
+		scaleControls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160, GridUnitType.Pixel) });
 
 		var scaleSlider = new Slider
 		{
@@ -2171,7 +2266,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 		var scaleCombo = new ComboBox
 		{
-			MinWidth = 130,
+			MinWidth = 150,
 			CornerRadius = new CornerRadius(10),
 			HorizontalAlignment = HorizontalAlignment.Right
 		};
@@ -2222,102 +2317,48 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		scaleControls.Children.Add(scaleSlider);
 		scaleControls.Children.Add(scaleCombo);
 		scalePanel.Children.Add(scaleControls);
-		sp.Children.Add(scalePanel);
+		scaleBox.Child = scalePanel;
+		sp.Children.Add(scaleBox);
 
-		// 2. 窗口关闭时隐藏到托盘
-		var trayToggle = new ToggleSwitch
+		ToggleSwitch MakeCompactToggle(bool isOn, Action<bool> onChanged)
 		{
-			Header = Loc.T("窗口关闭时隐藏到托盘"),
-			IsOn = ViewModel?.CloseToTray ?? true,
-			OnContent = Loc.T("开启"),
-			OffContent = Loc.T("关闭")
-		};
-		trayToggle.Toggled += (s, e) => ViewModel?.SetCloseToTray(trayToggle.IsOn);
-		var trayDesc = new TextBlock
-		{
-			Text = Loc.T("点击右上角关闭按钮时，保持应用在后台运行，双击托盘图标恢复窗口。"),
-			FontSize = 11,
-			Opacity = 0.6,
-			Margin = new Thickness(0, -6, 0, 4)
-		};
-		sp.Children.Add(trayToggle);
-		sp.Children.Add(trayDesc);
+			var ts = new ToggleSwitch
+			{
+				IsOn = isOn,
+				OnContent = Loc.T("开启"),
+				OffContent = Loc.T("关闭"),
+				MinWidth = 0,
+				HorizontalAlignment = HorizontalAlignment.Right,
+				VerticalAlignment = VerticalAlignment.Center
+			};
+			ts.Toggled += (_, _) => onChanged(ts.IsOn);
+			return ts;
+		}
 
-		// 3. 记住窗口位置与尺寸
-		var rememberToggle = new ToggleSwitch
-		{
-			Header = Loc.T("记住窗口大小与位置"),
-			IsOn = ViewModel?.RememberWindowState ?? true,
-			OnContent = Loc.T("开启"),
-			OffContent = Loc.T("关闭")
-		};
-		rememberToggle.Toggled += (s, e) => ViewModel?.SetRememberWindowState(rememberToggle.IsOn);
-		var rememberDesc = new TextBlock
-		{
-			Text = Loc.T("退出时记录窗口尺寸与屏幕位置，并在下次启动时精准恢复。"),
-			FontSize = 11,
-			Opacity = 0.6,
-			Margin = new Thickness(0, -6, 0, 4)
-		};
-		sp.Children.Add(rememberToggle);
-		sp.Children.Add(rememberDesc);
+		sp.Children.Add(MakeSettingRow(
+			Loc.T("窗口关闭时隐藏到托盘"),
+			Loc.T("点击右上角关闭按钮时，保持应用在后台运行，双击托盘图标恢复窗口。"),
+			MakeCompactToggle(ViewModel?.CloseToTray ?? true, v => ViewModel?.SetCloseToTray(v))));
 
-		// 4. 播放歌曲时保持设备唤醒
-		var wakeToggle = new ToggleSwitch
-		{
-			Header = Loc.T("播放歌曲时保持设备唤醒"),
-			IsOn = ViewModel?.PreventSystemSleep ?? true,
-			OnContent = Loc.T("开启"),
-			OffContent = Loc.T("关闭")
-		};
-		wakeToggle.Toggled += (s, e) => ViewModel?.SetPreventSystemSleep(wakeToggle.IsOn);
-		var wakeDesc = new TextBlock
-		{
-			Text = Loc.T("在音频高保真播放期间保持系统唤醒，避免 Windows 进入睡眠导致播放中断。"),
-			FontSize = 11,
-			Opacity = 0.6,
-			Margin = new Thickness(0, -6, 0, 4)
-		};
-		sp.Children.Add(wakeToggle);
-		sp.Children.Add(wakeDesc);
+		sp.Children.Add(MakeSettingRow(
+			Loc.T("记住窗口大小与位置"),
+			Loc.T("退出时记录窗口尺寸与屏幕位置，并在下次启动时精准恢复。"),
+			MakeCompactToggle(ViewModel?.RememberWindowState ?? true, v => ViewModel?.SetRememberWindowState(v))));
 
-		// 5. 记忆播放进度
-		var rememberProgressToggle = new ToggleSwitch
-		{
-			Header = Loc.T("记忆播放进度"),
-			IsOn = ViewModel?.RememberPlaybackProgress ?? true,
-			OnContent = Loc.T("开启"),
-			OffContent = Loc.T("关闭")
-		};
-		rememberProgressToggle.Toggled += (s, e) => ViewModel?.SetRememberPlaybackProgress(rememberProgressToggle.IsOn);
-		var rememberProgressDesc = new TextBlock
-		{
-			Text = Loc.T("退出时自动保存当前曲目、播放队列与时间位置，下次启动时恢复。"),
-			FontSize = 11,
-			Opacity = 0.6,
-			Margin = new Thickness(0, -6, 0, 4)
-		};
-		sp.Children.Add(rememberProgressToggle);
-		sp.Children.Add(rememberProgressDesc);
+		sp.Children.Add(MakeSettingRow(
+			Loc.T("播放歌曲时保持设备唤醒"),
+			Loc.T("在音频高保真播放期间保持系统唤醒，避免 Windows 进入睡眠导致播放中断。"),
+			MakeCompactToggle(ViewModel?.PreventSystemSleep ?? true, v => ViewModel?.SetPreventSystemSleep(v))));
 
-		// 6. 启动软件自动播放歌曲
-		var autoPlayStartupToggle = new ToggleSwitch
-		{
-			Header = Loc.T("启动软件自动播放歌曲"),
-			IsOn = ViewModel?.AutoPlayOnStartup ?? false,
-			OnContent = Loc.T("开启"),
-			OffContent = Loc.T("关闭")
-		};
-		autoPlayStartupToggle.Toggled += (s, e) => ViewModel?.SetAutoPlayOnStartup(autoPlayStartupToggle.IsOn);
-		var autoPlayStartupDesc = new TextBlock
-		{
-			Text = Loc.T("打开 FurinaPlayer 后自动继续播放上次曲目或曲库首曲。"),
-			FontSize = 11,
-			Opacity = 0.6,
-			Margin = new Thickness(0, -6, 0, 4)
-		};
-		sp.Children.Add(autoPlayStartupToggle);
-		sp.Children.Add(autoPlayStartupDesc);
+		sp.Children.Add(MakeSettingRow(
+			Loc.T("记忆播放进度"),
+			Loc.T("退出时自动保存当前曲目、播放队列与时间位置，下次启动时恢复。"),
+			MakeCompactToggle(ViewModel?.RememberPlaybackProgress ?? true, v => ViewModel?.SetRememberPlaybackProgress(v))));
+
+		sp.Children.Add(MakeSettingRow(
+			Loc.T("启动软件自动播放歌曲"),
+			Loc.T("打开 FurinaPlayer 后自动继续播放上次曲目或曲库首曲。"),
+			MakeCompactToggle(ViewModel?.AutoPlayOnStartup ?? false, v => ViewModel?.SetAutoPlayOnStartup(v))));
 
 		card.Child = sp;
 		LiquidGlassEngine.AttachInteractiveLiquidGlass(card, LiquidGlassVariant.Regular, isDark, enablePointerTracking: true);
@@ -2462,8 +2503,9 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		{
 			Name = "ModernAppearanceWorkbenchCard",
 			CornerRadius = new CornerRadius(16),
-			Padding = new Thickness(18, 16, 18, 18),
-			Margin = new Thickness(0, 0, 0, 16)
+			BorderThickness = new Thickness(1),
+			Padding = new Thickness(24, 20, 24, 20),
+			Margin = new Thickness(0)
 		};
 
 		var rootStack = new StackPanel { Spacing = 14 };
@@ -2744,6 +2786,8 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		rootStack.Children.Add(_acrylicFeatureCard);
 
 		// 4. 材质与壁纸设置
+		if (MaterialCombo != null) { MaterialCombo.MinWidth = 280; MaterialCombo.HorizontalAlignment = HorizontalAlignment.Left; }
+		if (WallpaperCombo != null) { WallpaperCombo.MinWidth = 280; WallpaperCombo.HorizontalAlignment = HorizontalAlignment.Left; }
 		SafeMoveToPanel(rootStack, MaterialCombo);
 		SafeMoveToPanel(rootStack, WallpaperCombo);
 		SafeMoveToPanel(rootStack, WallpaperLocalPanel);
@@ -2868,6 +2912,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		};
 		rootStack.Children.Add(lyricFontHeader);
 
+		if (LyricFontButton != null) { LyricFontButton.MinWidth = 280; LyricFontButton.HorizontalAlignment = HorizontalAlignment.Left; }
 		SafeMoveToPanel(rootStack, LyricFontButton);
 
 		var fontButtonsSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -3776,6 +3821,14 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 	private Slider? _petBubbleScaleSlider;
 	private TextBlock? _petBubbleScaleValueText;
 	private ComboBox? _petBubbleStyleCombo;
+	private readonly Dictionary<int, (Border Card, FontIcon CheckIcon)> _petPresetCards = new();
+	private TextBlock? _petCurrentStateText;
+	private Button? _petPreviewIdleBtn;
+	private Button? _petPreviewGrooveBtn;
+	private Button? _petPreviewClickBtn;
+	private Image? _petIdleThumb;
+	private Image? _petGrooveThumb;
+	private Image? _petClickThumb;
 	private bool _suppressPetExtraSliderEvents;
 	private Slider? _petScaleSlider;
 	private TextBlock? _petScaleValueText;
@@ -3790,12 +3843,29 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		{
 			Name = "DesktopPetSettingsCard",
 			CornerRadius = new CornerRadius(16),
-			Margin = new Thickness(0, 0, 0, 16)
+			BorderThickness = new Thickness(1),
+			Padding = new Thickness(24, 20, 24, 20),
+			Margin = new Thickness(0)
 		};
 
-		var sp = new StackPanel { Spacing = 12, Padding = new Thickness(16) };
+		var sp = new StackPanel { Spacing = 14, HorizontalAlignment = HorizontalAlignment.Stretch };
 
-		// Header + Status Badge
+		Color sectionBg = isDark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(140, 255, 255, 255);
+		Color sectionBorder = isDark ? Color.FromArgb(42, 255, 255, 255) : Color.FromArgb(40, 15, 23, 42);
+		Border MakeSubSection() => new()
+		{
+			CornerRadius = new CornerRadius(12),
+			Padding = new Thickness(14, 12, 14, 12),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			Background = new SolidColorBrush(sectionBg),
+			BorderBrush = new SolidColorBrush(sectionBorder),
+			BorderThickness = new Thickness(1)
+		};
+
+		// ── Section 1: 桌面宠物（看板娘） ──
+		var sec1Border = MakeSubSection();
+		var sec1 = new StackPanel { Spacing = 12 };
+
 		var headerGrid = new Grid { ColumnSpacing = 10 };
 		headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 		headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -3827,9 +3897,9 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		};
 		Grid.SetColumn(_petStatusBadge, 1);
 		headerGrid.Children.Add(_petStatusBadge);
-		sp.Children.Add(headerGrid);
+		sec1.Children.Add(headerGrid);
 
-		sp.Children.Add(new TextBlock
+		sec1.Children.Add(new TextBlock
 		{
 			Text = Loc.T("在桌面悬浮展示芙宁娜动态看板娘，支持律动同步、拖拽定位与快捷播放控制。"),
 			FontSize = 12,
@@ -3892,34 +3962,29 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		};
 		LiquidGlassEngine.AttachInteractiveLiquidGlass(_petLyricsButton, LiquidGlassVariant.Regular, isDark, enablePointerTracking: true);
 		btnRow.Children.Add(_petLyricsButton);
-		sp.Children.Add(btnRow);
+		sec1.Children.Add(btnRow);
 
-		// Scale slider row (60 - 180, step 10)
-		var scalePanel = new StackPanel { Spacing = 6 };
-		var scaleHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-		scaleHeader.Children.Add(new TextBlock
-		{
-			Text = Loc.T("宠物大小"),
-			FontWeight = Microsoft.UI.Text.FontWeights.Medium,
-			FontSize = 14,
-			VerticalAlignment = VerticalAlignment.Center
-		});
-		_petScaleValueText = new TextBlock
-		{
-			FontSize = 13,
-			FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-			Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 99, 102, 241)),
-			VerticalAlignment = VerticalAlignment.Center
-		};
+		// 3-column sliders row: 宠物大小 | GIF 播放速度 | 歌词气泡大小
+		var slidersGrid = new Grid { ColumnSpacing = 18 };
+		slidersGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		slidersGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		slidersGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+		// Col 0: 宠物大小
+		var scalePanel = new StackPanel { Spacing = 4 };
+		var scaleHeader = new Grid();
+		scaleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		scaleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		var scaleTitleTb = new TextBlock { Text = Loc.T("宠物大小"), FontWeight = Microsoft.UI.Text.FontWeights.Medium, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+		Grid.SetColumn(scaleTitleTb, 0);
+		scaleHeader.Children.Add(scaleTitleTb);
+		_petScaleValueText = new TextBlock { FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromArgb(255, 56, 189, 248)), VerticalAlignment = VerticalAlignment.Center };
+		Grid.SetColumn(_petScaleValueText, 1);
 		scaleHeader.Children.Add(_petScaleValueText);
 		scalePanel.Children.Add(scaleHeader);
-
 		_petScaleSlider = new Slider
 		{
-			Minimum = 60,
-			Maximum = 180,
-			StepFrequency = 10,
-			TickFrequency = 20,
+			Minimum = 60, Maximum = 180, StepFrequency = 10, TickFrequency = 20,
 			SnapsTo = Microsoft.UI.Xaml.Controls.Primitives.SliderSnapsTo.StepValues,
 			Value = ViewModel?.PetScalePercent ?? 100
 		};
@@ -3928,38 +3993,27 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			if (_suppressPetScaleEvent || ViewModel == null) return;
 			int pct = (int)Math.Round(args.NewValue);
 			ViewModel.PetScalePercent = pct;
-			if (_petScaleValueText != null)
-				_petScaleValueText.Text = $"{pct}%";
+			if (_petScaleValueText != null) _petScaleValueText.Text = $"{pct}%";
 		};
 		scalePanel.Children.Add(_petScaleSlider);
-		sp.Children.Add(scalePanel);
+		Grid.SetColumn(scalePanel, 0);
+		slidersGrid.Children.Add(scalePanel);
 
-		// GIF speed slider row (50 - 200, step 10)
-		var speedPanel = new StackPanel { Spacing = 6 };
-		var speedHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-		speedHeader.Children.Add(new TextBlock
-		{
-			Text = Loc.T("GIF 播放速度"),
-			FontWeight = Microsoft.UI.Text.FontWeights.Medium,
-			FontSize = 14,
-			VerticalAlignment = VerticalAlignment.Center
-		});
-		_petGifSpeedValueText = new TextBlock
-		{
-			FontSize = 13,
-			FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-			Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 99, 102, 241)),
-			VerticalAlignment = VerticalAlignment.Center
-		};
+		// Col 1: GIF 播放速度
+		var speedPanel = new StackPanel { Spacing = 4 };
+		var speedHeader = new Grid();
+		speedHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		speedHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		var speedTitleTb = new TextBlock { Text = Loc.T("GIF 播放速度"), FontWeight = Microsoft.UI.Text.FontWeights.Medium, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+		Grid.SetColumn(speedTitleTb, 0);
+		speedHeader.Children.Add(speedTitleTb);
+		_petGifSpeedValueText = new TextBlock { FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromArgb(255, 56, 189, 248)), VerticalAlignment = VerticalAlignment.Center };
+		Grid.SetColumn(_petGifSpeedValueText, 1);
 		speedHeader.Children.Add(_petGifSpeedValueText);
 		speedPanel.Children.Add(speedHeader);
-
 		_petGifSpeedSlider = new Slider
 		{
-			Minimum = 50,
-			Maximum = 200,
-			StepFrequency = 10,
-			TickFrequency = 25,
+			Minimum = 50, Maximum = 200, StepFrequency = 10, TickFrequency = 25,
 			SnapsTo = Microsoft.UI.Xaml.Controls.Primitives.SliderSnapsTo.StepValues,
 			Value = ViewModel?.PetGifSpeedPercent ?? 100
 		};
@@ -3968,38 +4022,27 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			if (_suppressPetExtraSliderEvents || ViewModel == null) return;
 			int pct = (int)Math.Round(args.NewValue);
 			ViewModel.PetGifSpeedPercent = pct;
-			if (_petGifSpeedValueText != null)
-				_petGifSpeedValueText.Text = $"{pct}% ({pct / 100.0:F1}x)";
+			if (_petGifSpeedValueText != null) _petGifSpeedValueText.Text = $"{pct}% ({pct / 100.0:F1}x)";
 		};
 		speedPanel.Children.Add(_petGifSpeedSlider);
-		sp.Children.Add(speedPanel);
+		Grid.SetColumn(speedPanel, 1);
+		slidersGrid.Children.Add(speedPanel);
 
-		// Lyric bubble scale slider row (60 - 180, step 10)
-		var bubbleScalePanel = new StackPanel { Spacing = 6 };
-		var bubbleScaleHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-		bubbleScaleHeader.Children.Add(new TextBlock
-		{
-			Text = Loc.T("歌词气泡大小"),
-			FontWeight = Microsoft.UI.Text.FontWeights.Medium,
-			FontSize = 14,
-			VerticalAlignment = VerticalAlignment.Center
-		});
-		_petBubbleScaleValueText = new TextBlock
-		{
-			FontSize = 13,
-			FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-			Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 99, 102, 241)),
-			VerticalAlignment = VerticalAlignment.Center
-		};
+		// Col 2: 歌词气泡大小
+		var bubbleScalePanel = new StackPanel { Spacing = 4 };
+		var bubbleScaleHeader = new Grid();
+		bubbleScaleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		bubbleScaleHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		var bScaleTitleTb = new TextBlock { Text = Loc.T("歌词气泡大小"), FontWeight = Microsoft.UI.Text.FontWeights.Medium, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+		Grid.SetColumn(bScaleTitleTb, 0);
+		bubbleScaleHeader.Children.Add(bScaleTitleTb);
+		_petBubbleScaleValueText = new TextBlock { FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromArgb(255, 56, 189, 248)), VerticalAlignment = VerticalAlignment.Center };
+		Grid.SetColumn(_petBubbleScaleValueText, 1);
 		bubbleScaleHeader.Children.Add(_petBubbleScaleValueText);
 		bubbleScalePanel.Children.Add(bubbleScaleHeader);
-
 		_petBubbleScaleSlider = new Slider
 		{
-			Minimum = 60,
-			Maximum = 180,
-			StepFrequency = 10,
-			TickFrequency = 20,
+			Minimum = 60, Maximum = 180, StepFrequency = 10, TickFrequency = 20,
 			SnapsTo = Microsoft.UI.Xaml.Controls.Primitives.SliderSnapsTo.StepValues,
 			Value = ViewModel?.PetBubbleScalePercent ?? 100
 		};
@@ -4008,19 +4051,22 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			if (_suppressPetExtraSliderEvents || ViewModel == null) return;
 			int pct = (int)Math.Round(args.NewValue);
 			ViewModel.PetBubbleScalePercent = pct;
-			if (_petBubbleScaleValueText != null)
-				_petBubbleScaleValueText.Text = $"{pct}%";
+			if (_petBubbleScaleValueText != null) _petBubbleScaleValueText.Text = $"{pct}%";
 		};
 		bubbleScalePanel.Children.Add(_petBubbleScaleSlider);
-		sp.Children.Add(bubbleScalePanel);
+		Grid.SetColumn(bubbleScalePanel, 2);
+		slidersGrid.Children.Add(bubbleScalePanel);
+		sec1.Children.Add(slidersGrid);
 
-		// Lyric bubble theme style selector
-		var bubbleStylePanel = new StackPanel { Spacing = 6 };
-		bubbleStylePanel.Children.Add(new TextBlock
+		// 歌词气泡样式 row
+		var bubbleStyleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+		bubbleStyleRow.Children.Add(new TextBlock
 		{
 			Text = Loc.T("歌词气泡样式"),
 			FontWeight = Microsoft.UI.Text.FontWeights.Medium,
-			FontSize = 14
+			FontSize = 13.5,
+			VerticalAlignment = VerticalAlignment.Center,
+			MinWidth = 100
 		});
 		_petBubbleStyleCombo = new ComboBox
 		{
@@ -4040,22 +4086,131 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 				ViewModel.PetBubbleStyle = styleTag;
 			}
 		};
-		bubbleStylePanel.Children.Add(_petBubbleStyleCombo);
-		sp.Children.Add(bubbleStylePanel);
+		bubbleStyleRow.Children.Add(_petBubbleStyleCombo);
+		sec1.Children.Add(bubbleStyleRow);
+		sec1Border.Child = sec1;
+		sp.Children.Add(sec1Border);
 
-		// Desktop Pet Lyric Appearance (Font, Opacity, Color/Gradient, Active Highlight)
-		var lyricStyleBorder = new Border
+		// ── Section 2: 看板娘形象预设 (3x2 Character Cards) ──
+		var sec2Border = MakeSubSection();
+		var sec2 = new StackPanel { Spacing = 10 };
+		var sec2Header = new Grid { ColumnSpacing = 10 };
+		sec2Header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		sec2Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		var sec2TitleStack = new StackPanel { Spacing = 2 };
+		var sec2TitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+		sec2TitleRow.Children.Add(FluentIconFactory.Create(FluentIconKind.ModeClassic, 17));
+		sec2TitleRow.Children.Add(new TextBlock { Text = Loc.T("看板娘形象预设"), FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+		sec2TitleStack.Children.Add(sec2TitleRow);
+		sec2TitleStack.Children.Add(new TextBlock { Text = Loc.T("选择内置动态形象，待机 / 音乐律动 / 点击互动三态 GIF 将自动对应切换。"), FontSize = 11.5, Opacity = 0.72 });
+		Grid.SetColumn(sec2TitleStack, 0);
+		sec2Header.Children.Add(sec2TitleStack);
+		var instantPill = new Border
 		{
-			CornerRadius = new CornerRadius(12),
-			Padding = new Thickness(12, 10, 12, 10),
-			Background = new SolidColorBrush(Color.FromArgb(14, 37, 99, 235)),
-			BorderBrush = new SolidColorBrush(Color.FromArgb(32, 37, 99, 235)),
-			BorderThickness = new Thickness(1)
+			CornerRadius = new CornerRadius(10),
+			Padding = new Thickness(10, 4, 10, 4),
+			Background = new SolidColorBrush(Color.FromArgb(40, 37, 99, 235)),
+			VerticalAlignment = VerticalAlignment.Top,
+			Child = new TextBlock { Text = Loc.T("即时切换"), FontSize = 11.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromArgb(255, 96, 165, 250)) }
 		};
-		var lsStack = new StackPanel { Spacing = 10 };
-		lsStack.Children.Add(new TextBlock { Text = Loc.T("桌宠歌词外观样式"), FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+		Grid.SetColumn(instantPill, 1);
+		sec2Header.Children.Add(instantPill);
+		sec2.Children.Add(sec2Header);
 
-		var fontCombo = new ComboBox { Header = Loc.T("系统歌词字体"), MinWidth = 260, IsEditable = true, CornerRadius = new CornerRadius(8) };
+		_petPresetCards.Clear();
+		var presetDefs = new (int StyleId, string NameKey, string SubKey, string ThumbFile)[]
+		{
+			(2, "芙宁娜 · 灵动版", "16 帧 · 灵动版", "furina_pet_idle_v2.gif"),
+			(1, "芙宁娜 · 经典版", "经典 8 帧轻量版", "furina_pet_idle.gif"),
+			(3, "哥伦比娅", "预设样式 3 · 16/32 帧", "furina_pet_idle_v3.gif"),
+			(4, "流萤", "预设样式 4 · 16 帧", "furina_pet_idle_v4.gif"),
+			(5, "昔涟", "预设样式 5 · 16/32 帧", "furina_pet_idle_v5.gif"),
+			(6, "风堇", "预设样式 6 · 16 帧", "furina_pet_idle_v6.gif")
+		};
+		var presetGrid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
+		presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		presetGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		presetGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+		presetGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+		for (int i = 0; i < presetDefs.Length; i++)
+		{
+			var def = presetDefs[i];
+			var cardGrid = new Grid { ColumnSpacing = 10 };
+			cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+			var thumbBorder = new Border
+			{
+				Width = 42, Height = 38, CornerRadius = new CornerRadius(8),
+				Background = new SolidColorBrush(Color.FromArgb(30, 148, 163, 184))
+			};
+			var thumbImg = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+			try
+			{
+				string thumbPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Pet", def.ThumbFile);
+				if (File.Exists(thumbPath))
+					thumbImg.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(thumbPath));
+			}
+			catch { }
+			thumbBorder.Child = thumbImg;
+			Grid.SetColumn(thumbBorder, 0);
+			cardGrid.Children.Add(thumbBorder);
+
+			var textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+			textCol.Children.Add(new TextBlock { Text = Loc.T(def.NameKey), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+			textCol.Children.Add(new TextBlock { Text = Loc.T(def.SubKey), FontSize = 11, Opacity = 0.68, TextTrimming = TextTrimming.CharacterEllipsis });
+			Grid.SetColumn(textCol, 1);
+			cardGrid.Children.Add(textCol);
+
+			var checkIcon = new FontIcon
+			{
+				Glyph = "\uE73E",
+				FontSize = 13,
+				Foreground = new SolidColorBrush(Color.FromArgb(255, 56, 189, 248)),
+				VerticalAlignment = VerticalAlignment.Center,
+				Visibility = Visibility.Collapsed
+			};
+			Grid.SetColumn(checkIcon, 2);
+			cardGrid.Children.Add(checkIcon);
+
+			var pCard = new Border
+			{
+				CornerRadius = new CornerRadius(10),
+				Padding = new Thickness(10, 8, 10, 8),
+				BorderThickness = new Thickness(1.5),
+				Child = cardGrid
+			};
+			int capturedId = def.StyleId;
+			pCard.PointerPressed += (_, _) =>
+			{
+				if (ViewModel == null) return;
+				ViewModel.PetAssetStyle = capturedId;
+				UpdatePetAssetStyleButtons();
+				SyncDesktopPetUi();
+			};
+			_petPresetCards[capturedId] = (pCard, checkIcon);
+			Grid.SetRow(pCard, i / 3);
+			Grid.SetColumn(pCard, i % 3);
+			presetGrid.Children.Add(pCard);
+		}
+		sec2.Children.Add(presetGrid);
+		sec2Border.Child = sec2;
+		sp.Children.Add(sec2Border);
+
+		// ── Section 3: 桌宠歌词外观样式 ──
+		var lyricStyleBorder = MakeSubSection();
+		var lsStack = new StackPanel { Spacing = 10 };
+		var lsTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+		lsTitleRow.Children.Add(FluentIconFactory.Create(FluentIconKind.LyricsImport, 17));
+		lsTitleRow.Children.Add(new TextBlock { Text = Loc.T("桌宠歌词外观样式"), FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+		lsStack.Children.Add(lsTitleRow);
+
+		var fontRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+		fontRow.Children.Add(new TextBlock { Text = Loc.T("系统歌词字体"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center, MinWidth = 112 });
+		var fontCombo = new ComboBox { Width = 190, IsEditable = true, CornerRadius = new CornerRadius(8) };
 		var sysFonts = SkiaSharp.SKFontManager.Default.FontFamilies
 			.Where(f => !string.IsNullOrWhiteSpace(f))
 			.Distinct(StringComparer.OrdinalIgnoreCase)
@@ -4084,18 +4239,18 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		{
 			if (ViewModel != null && fontCombo.SelectedItem is string ff) ViewModel.PetLyricFontFamily = ff;
 		};
-		lsStack.Children.Add(fontCombo);
+		fontRow.Children.Add(fontCombo);
 
 		var customFontPathTb = new TextBlock
 		{
 			Text = string.IsNullOrWhiteSpace(ViewModel?.PetLyricFontFilePath)
-				? Loc.T("当前使用系统字库字体")
+				? Loc.F("当前生效字体：{0}", curFont)
 				: Loc.F("自定义字体：{0}", Path.GetFileName(ViewModel.PetLyricFontFilePath)),
 			FontSize = 11.5,
 			Opacity = 0.72,
+			Margin = new Thickness(122, 0, 0, 0),
 			TextTrimming = TextTrimming.CharacterEllipsis
 		};
-		var customFontBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
 		var importPetFontBtn = new Button { Content = Loc.T("导入自定义字体 (.ttf / .otf)"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 6, 10, 6) };
 		importPetFontBtn.Click += async (_, _) =>
 		{
@@ -4121,27 +4276,26 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		{
 			if (ViewModel == null) return;
 			ViewModel.PetLyricFontFilePath = string.Empty;
-			customFontPathTb.Text = Loc.T("当前使用系统字库字体");
+			customFontPathTb.Text = Loc.F("当前生效字体：{0}", ViewModel.PetLyricFontFamily);
 		};
-		customFontBtns.Children.Add(importPetFontBtn);
-		customFontBtns.Children.Add(resetPetFontBtn);
-		lsStack.Children.Add(customFontBtns);
+		fontRow.Children.Add(importPetFontBtn);
+		fontRow.Children.Add(resetPetFontBtn);
+		lsStack.Children.Add(fontRow);
 		lsStack.Children.Add(customFontPathTb);
 
-		var opHeader = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-		opHeader.Children.Add(new TextBlock { Text = Loc.T("歌词透明度"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium });
-		var opValTb = new TextBlock { Text = $"{ViewModel?.PetLyricOpacityPercent ?? 100}%", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromArgb(255, 37, 99, 235)) };
-		opHeader.Children.Add(opValTb);
-		lsStack.Children.Add(opHeader);
-
-		var opSlider = new Slider { Minimum = 20, Maximum = 100, StepFrequency = 5, Value = ViewModel?.PetLyricOpacityPercent ?? 100 };
+		var opRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+		opRow.Children.Add(new TextBlock { Text = Loc.T("歌词透明度"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center, MinWidth = 112 });
+		var opSlider = new Slider { Minimum = 20, Maximum = 100, StepFrequency = 5, Width = 190, Value = ViewModel?.PetLyricOpacityPercent ?? 100, VerticalAlignment = VerticalAlignment.Center };
+		var opValTb = new TextBlock { Text = $"{ViewModel?.PetLyricOpacityPercent ?? 100}%", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromArgb(255, 56, 189, 248)), VerticalAlignment = VerticalAlignment.Center };
 		opSlider.ValueChanged += (_, args) =>
 		{
 			int v = (int)Math.Round(args.NewValue);
 			opValTb.Text = $"{v}%";
 			if (ViewModel != null) ViewModel.PetLyricOpacityPercent = v;
 		};
-		lsStack.Children.Add(opSlider);
+		opRow.Children.Add(opSlider);
+		opRow.Children.Add(opValTb);
+		lsStack.Children.Add(opRow);
 
 		var colorPresets = new (string Name, string Hex)[]
 		{
@@ -4154,63 +4308,145 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			("纯净白", "#FFFFFF")
 		};
 
-		var colorRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-		var baseColorCombo = new ComboBox { Header = Loc.T("歌词文字颜色"), Width = 150, CornerRadius = new CornerRadius(8) };
-		foreach (var cp in colorPresets) baseColorCombo.Items.Add(new ComboBoxItem { Content = Loc.T(cp.Name), Tag = cp.Hex });
-		baseColorCombo.SelectedIndex = Math.Max(0, Array.FindIndex(colorPresets, c => string.Equals(c.Hex, ViewModel?.PetLyricColorHex, StringComparison.OrdinalIgnoreCase)));
-		baseColorCombo.SelectionChanged += (_, _) =>
+		static Color ParseHexColorLocal(string hex)
 		{
-			if (ViewModel != null && baseColorCombo.SelectedItem is ComboBoxItem { Tag: string hex }) ViewModel.PetLyricColorHex = hex;
-		};
+			try
+			{
+				string h = hex.TrimStart('#');
+				if (h.Length == 6)
+					return Color.FromArgb(255, Convert.ToByte(h[..2], 16), Convert.ToByte(h[2..4], 16), Convert.ToByte(h[4..6], 16));
+			}
+			catch { }
+			return Color.FromArgb(255, 37, 99, 235);
+		}
 
-		var gradEndCombo = new ComboBox { Header = Loc.T("渐变副色"), Width = 150, CornerRadius = new CornerRadius(8) };
-		foreach (var cp in colorPresets) gradEndCombo.Items.Add(new ComboBoxItem { Content = Loc.T(cp.Name), Tag = cp.Hex });
-		gradEndCombo.SelectedIndex = Math.Max(0, Array.FindIndex(colorPresets, c => string.Equals(c.Hex, ViewModel?.PetLyricGradientEndColorHex, StringComparison.OrdinalIgnoreCase)));
-		gradEndCombo.SelectionChanged += (_, _) =>
+		StackPanel BuildColorSwatchRow(string labelText, string? currentHex, Action<string> onChanged)
 		{
-			if (ViewModel != null && gradEndCombo.SelectedItem is ComboBoxItem { Tag: string hex }) ViewModel.PetLyricGradientEndColorHex = hex;
-		};
-		colorRow.Children.Add(baseColorCombo);
-		colorRow.Children.Add(gradEndCombo);
-		lsStack.Children.Add(colorRow);
+			var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+			row.Children.Add(new TextBlock { Text = Loc.T(labelText), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center, MinWidth = 112 });
+			var combo = new ComboBox { Width = 190, CornerRadius = new CornerRadius(8), VerticalAlignment = VerticalAlignment.Center };
+			foreach (var cp in colorPresets) combo.Items.Add(new ComboBoxItem { Content = $"{Loc.T(cp.Name)} {cp.Hex}", Tag = cp.Hex });
+			combo.SelectedIndex = Math.Max(0, Array.FindIndex(colorPresets, c => string.Equals(c.Hex, currentHex, StringComparison.OrdinalIgnoreCase)));
+			var previewPill = new Border { Width = 36, Height = 18, CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(ParseHexColorLocal(currentHex ?? "#2563EB")), VerticalAlignment = VerticalAlignment.Center };
+			bool suppress = false;
+			combo.SelectionChanged += (_, _) =>
+			{
+				if (suppress) return;
+				if (combo.SelectedItem is ComboBoxItem { Tag: string hex })
+				{
+					previewPill.Background = new SolidColorBrush(ParseHexColorLocal(hex));
+					onChanged(hex);
+				}
+			};
+			row.Children.Add(combo);
+			var swatchRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+			for (int ci = 0; ci < colorPresets.Length; ci++)
+			{
+				int capturedCi = ci;
+				string hex = colorPresets[ci].Hex;
+				var dot = new Border
+				{
+					Width = 16, Height = 16, CornerRadius = new CornerRadius(8),
+					Background = new SolidColorBrush(ParseHexColorLocal(hex)),
+					BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
+					BorderThickness = new Thickness(1)
+				};
+				dot.PointerPressed += (_, _) =>
+				{
+					suppress = true;
+					combo.SelectedIndex = capturedCi;
+					suppress = false;
+					previewPill.Background = new SolidColorBrush(ParseHexColorLocal(hex));
+					onChanged(hex);
+				};
+				swatchRow.Children.Add(dot);
+			}
+			row.Children.Add(swatchRow);
+			row.Children.Add(previewPill);
+			return row;
+		}
 
+		lsStack.Children.Add(BuildColorSwatchRow("歌词文字颜色", ViewModel?.PetLyricColorHex, hex => { if (ViewModel != null) ViewModel.PetLyricColorHex = hex; }));
+		lsStack.Children.Add(BuildColorSwatchRow("渐变副色", ViewModel?.PetLyricGradientEndColorHex, hex => { if (ViewModel != null) ViewModel.PetLyricGradientEndColorHex = hex; }));
+
+		var toggleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 24 };
 		var gradToggle = new ToggleSwitch { Header = Loc.T("启用歌词渐变色"), IsOn = ViewModel?.PetLyricGradientEnabled ?? false, OnContent = Loc.T("开启"), OffContent = Loc.T("关闭") };
 		gradToggle.Toggled += (_, _) => { if (ViewModel != null) ViewModel.PetLyricGradientEnabled = gradToggle.IsOn; };
-		lsStack.Children.Add(gradToggle);
-
-		var hlRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
 		var hlToggle = new ToggleSwitch { Header = Loc.T("当前播放歌词高亮"), IsOn = ViewModel?.PetLyricHighlightCurrent ?? true, OnContent = Loc.T("开启"), OffContent = Loc.T("关闭") };
 		hlToggle.Toggled += (_, _) => { if (ViewModel != null) ViewModel.PetLyricHighlightCurrent = hlToggle.IsOn; };
-		var hlColorCombo = new ComboBox { Header = Loc.T("高亮颜色"), Width = 150, CornerRadius = new CornerRadius(8) };
-		foreach (var cp in colorPresets) hlColorCombo.Items.Add(new ComboBoxItem { Content = Loc.T(cp.Name), Tag = cp.Hex });
-		hlColorCombo.SelectedIndex = Math.Max(0, Array.FindIndex(colorPresets, c => string.Equals(c.Hex, ViewModel?.PetLyricHighlightColorHex, StringComparison.OrdinalIgnoreCase)));
-		hlColorCombo.SelectionChanged += (_, _) =>
-		{
-			if (ViewModel != null && hlColorCombo.SelectedItem is ComboBoxItem { Tag: string hex }) ViewModel.PetLyricHighlightColorHex = hex;
-		};
-		hlRow.Children.Add(hlToggle);
-		hlRow.Children.Add(hlColorCombo);
-		lsStack.Children.Add(hlRow);
+		toggleRow.Children.Add(gradToggle);
+		toggleRow.Children.Add(hlToggle);
+		lsStack.Children.Add(toggleRow);
+
+		lsStack.Children.Add(BuildColorSwatchRow("高亮颜色", ViewModel?.PetLyricHighlightColorHex, hex => { if (ViewModel != null) ViewModel.PetLyricHighlightColorHex = hex; }));
 
 		lyricStyleBorder.Child = lsStack;
 		sp.Children.Add(lyricStyleBorder);
 
-		// Custom GIF section
-		sp.Children.Add(new TextBlock
+		// ── Section 4: 自定义动画与三态校验 (GIF) ──
+		var sec4Border = MakeSubSection();
+		var sec4 = new StackPanel { Spacing = 10 };
+		var sec4Header = new Grid { ColumnSpacing = 10 };
+		sec4Header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+		sec4Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		var sec4TitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+		sec4TitleRow.Children.Add(FluentIconFactory.Create(FluentIconKind.FolderScan, 17));
+		sec4TitleRow.Children.Add(new TextBlock { Text = Loc.T("自定义动画与三态校验 (GIF)"), FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+		Grid.SetColumn(sec4TitleRow, 0);
+		sec4Header.Children.Add(sec4TitleRow);
+
+		_petCurrentStateText = new TextBlock
 		{
-			Text = Loc.T("自定义动画 (GIF)"),
-			FontWeight = Microsoft.UI.Text.FontWeights.Medium,
-			FontSize = 14,
-			Margin = new Thickness(0, 4, 0, 0)
-		});
+			Text = Loc.T("当前跟随：待机 (未播放)"),
+			FontSize = 11.5,
+			Opacity = 0.75,
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		Grid.SetColumn(_petCurrentStateText, 1);
+		sec4Header.Children.Add(_petCurrentStateText);
+		sec4.Children.Add(sec4Header);
 
-		_petIdlePathText = new TextBlock { FontSize = 12, Opacity = 0.72, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-		_petGroovePathText = new TextBlock { FontSize = 12, Opacity = 0.72, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-		_petClickPathText = new TextBlock { FontSize = 12, Opacity = 0.72, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+		var testRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+		testRow.Children.Add(new TextBlock { Text = Loc.T("动作测试："), FontSize = 12.5, Opacity = 0.8, Width = 122, VerticalAlignment = VerticalAlignment.Center });
+		_petPreviewIdleBtn = new Button { Content = Loc.T("预览待机"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+		_petPreviewGrooveBtn = new Button { Content = Loc.T("预览律动"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+		_petPreviewClickBtn = new Button { Content = Loc.T("触发点击互动"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+		void SelectPreviewState(string st)
+		{
+			ViewModel?.RequestPetPreviewState(st);
+			if (_petCurrentStateText != null)
+			{
+				_petCurrentStateText.Text = st switch
+				{
+					"groove" => Loc.T("当前跟随：音乐律动"),
+					"click" => Loc.T("当前跟随：点击互动"),
+					_ => Loc.T("当前跟随：待机 (未播放)")
+				};
+			}
+			ApplyPetPresetButtonStyle(_petPreviewIdleBtn, st == "idle");
+			ApplyPetPresetButtonStyle(_petPreviewGrooveBtn, st == "groove");
+			ApplyPetPresetButtonStyle(_petPreviewClickBtn, st == "click");
+		}
+		_petPreviewIdleBtn.Click += (_, _) => SelectPreviewState("idle");
+		_petPreviewGrooveBtn.Click += (_, _) => SelectPreviewState("groove");
+		_petPreviewClickBtn.Click += (_, _) => SelectPreviewState("click");
+		testRow.Children.Add(_petPreviewIdleBtn);
+		testRow.Children.Add(_petPreviewGrooveBtn);
+		testRow.Children.Add(_petPreviewClickBtn);
+		sec4.Children.Add(testRow);
 
-		sp.Children.Add(BuildCustomGifRow(Loc.T("待机 GIF"), "idle", _petIdlePathText, isDark));
-		sp.Children.Add(BuildCustomGifRow(Loc.T("律动 GIF"), "groove", _petGroovePathText, isDark));
-		sp.Children.Add(BuildCustomGifRow(Loc.T("点击 GIF"), "click", _petClickPathText, isDark));
+		_petIdleThumb = new Image { Width = 28, Height = 26, Stretch = Stretch.Uniform };
+		_petGrooveThumb = new Image { Width = 28, Height = 26, Stretch = Stretch.Uniform };
+		_petClickThumb = new Image { Width = 28, Height = 26, Stretch = Stretch.Uniform };
+		_petIdlePathText = new TextBlock { FontSize = 12, Opacity = 0.85, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+		_petGroovePathText = new TextBlock { FontSize = 12, Opacity = 0.85, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+		_petClickPathText = new TextBlock { FontSize = 12, Opacity = 0.85, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+
+		sec4.Children.Add(BuildCustomGifRow(Loc.T("待机 GIF"), "idle", _petIdleThumb, _petIdlePathText, isDark));
+		sec4.Children.Add(BuildCustomGifRow(Loc.T("律动 GIF"), "groove", _petGrooveThumb, _petGroovePathText, isDark));
+		sec4.Children.Add(BuildCustomGifRow(Loc.T("点击 GIF"), "click", _petClickThumb, _petClickPathText, isDark));
+		sec4Border.Child = sec4;
+		sp.Children.Add(sec4Border);
 
 		card.Child = sp;
 		LiquidGlassEngine.AttachInteractiveLiquidGlass(card, LiquidGlassVariant.Regular, isDark, enablePointerTracking: true);
@@ -4246,7 +4482,8 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		var card = new Border
 		{
 			CornerRadius = new CornerRadius(16),
-			Padding = new Thickness(22, 18, 22, 18),
+			BorderThickness = new Thickness(1),
+			Padding = new Thickness(24, 20, 24, 20),
 			Margin = new Thickness(0)
 		};
 		var sp = new StackPanel { Spacing = 12 };
@@ -4330,6 +4567,18 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		sp.Children.Add(btnRow);
 
 		// Auto-backup settings
+		Color subBg = isDark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(135, 255, 255, 255);
+		Color subBorder = isDark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(36, 15, 23, 42);
+		var autoBox = new Border
+		{
+			CornerRadius = new CornerRadius(12),
+			Padding = new Thickness(16, 12, 16, 12),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			Background = new SolidColorBrush(subBg),
+			BorderBrush = new SolidColorBrush(subBorder),
+			BorderThickness = new Thickness(1)
+		};
+		var autoBoxStack = new StackPanel { Spacing = 10 };
 		var autoBackupToggle = new ToggleSwitch
 		{
 			Header = Loc.T("自动备份软件设置与首选项"),
@@ -4338,15 +4587,15 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			OffContent = Loc.T("关闭")
 		};
 		autoBackupToggle.Toggled += (_, _) => { if (ViewModel != null) ViewModel.AutoBackupEnabled = autoBackupToggle.IsOn; };
-		sp.Children.Add(autoBackupToggle);
+		autoBoxStack.Children.Add(autoBackupToggle);
 
 		var autoRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-		var modeCombo = new ComboBox { Header = Loc.T("自动备份策略"), Width = 170, CornerRadius = new CornerRadius(8) };
+		var modeCombo = new ComboBox { Header = Loc.T("自动备份策略"), Width = 200, CornerRadius = new CornerRadius(8) };
 		modeCombo.Items.Add(new ComboBoxItem { Content = Loc.T("按时间周期 (天)"), Tag = "periodic" });
 		modeCombo.Items.Add(new ComboBoxItem { Content = Loc.T("按软件启动频率 (次)"), Tag = "launch_count" });
 		modeCombo.SelectedIndex = string.Equals(ViewModel?.AutoBackupMode, "launch_count", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 
-		var intervalCombo = new ComboBox { Header = Loc.T("备份间隔"), Width = 140, CornerRadius = new CornerRadius(8) };
+		var intervalCombo = new ComboBox { Header = Loc.T("备份间隔"), Width = 160, CornerRadius = new CornerRadius(8) };
 		void PopulateIntervals()
 		{
 			intervalCombo.Items.Clear();
@@ -4381,7 +4630,9 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		};
 		autoRow.Children.Add(modeCombo);
 		autoRow.Children.Add(intervalCombo);
-		sp.Children.Add(autoRow);
+		autoBoxStack.Children.Add(autoRow);
+		autoBox.Child = autoBoxStack;
+		sp.Children.Add(autoBox);
 
 		// Restore Defaults button in dedicated Backup & Reset section
 		var restoreBtn = new Button
@@ -4389,8 +4640,10 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			Content = Loc.T("恢复默认设置"),
 			CornerRadius = new CornerRadius(8),
 			Padding = new Thickness(14, 8, 14, 8),
-			Background = new SolidColorBrush(Color.FromArgb(24, 239, 68, 68)),
-			Foreground = new SolidColorBrush(Color.FromArgb(255, 220, 38, 38)),
+			Background = new SolidColorBrush(isDark ? Color.FromArgb(44, 239, 68, 68) : Color.FromArgb(24, 239, 68, 68)),
+			BorderBrush = new SolidColorBrush(Color.FromArgb(90, 248, 113, 113)),
+			BorderThickness = new Thickness(1),
+			Foreground = new SolidColorBrush(isDark ? Color.FromArgb(255, 254, 202, 202) : Color.FromArgb(255, 220, 38, 38)),
 			FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
 		};
 		restoreBtn.Click += OnRestoreDefaultsClick;
@@ -4402,13 +4655,23 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		return card;
 	}
 
-	private Grid BuildCustomGifRow(string label, string kind, TextBlock pathText, bool isDark)
+	private Grid BuildCustomGifRow(string label, string kind, Image thumbImg, TextBlock pathText, bool isDark)
 	{
-		var row = new Grid { ColumnSpacing = 8 };
-		row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86, GridUnitType.Pixel) });
+		var row = new Grid { ColumnSpacing = 10 };
+		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(82, GridUnitType.Pixel) });
 		row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 		row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+		var thumbWrap = new Border
+		{
+			Width = 30, Height = 28, CornerRadius = new CornerRadius(6),
+			Background = new SolidColorBrush(Color.FromArgb(24, 148, 163, 184)),
+			Child = thumbImg
+		};
+		Grid.SetColumn(thumbWrap, 0);
+		row.Children.Add(thumbWrap);
 
 		var lbl = new TextBlock
 		{
@@ -4416,11 +4679,18 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			FontSize = 13,
 			VerticalAlignment = VerticalAlignment.Center
 		};
-		Grid.SetColumn(lbl, 0);
+		Grid.SetColumn(lbl, 1);
 		row.Children.Add(lbl);
 
-		Grid.SetColumn(pathText, 1);
-		row.Children.Add(pathText);
+		var pathPill = new Border
+		{
+			CornerRadius = new CornerRadius(6),
+			Padding = new Thickness(10, 5, 10, 5),
+			Background = new SolidColorBrush(Color.FromArgb(isDark ? (byte)28 : (byte)16, 15, 23, 42)),
+			Child = pathText
+		};
+		Grid.SetColumn(pathPill, 2);
+		row.Children.Add(pathPill);
 
 		var pickBtn = new Button
 		{
@@ -4431,7 +4701,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		};
 		pickBtn.Click += async (_, _) => await PickCustomPetGifAsync(kind);
 		LiquidGlassEngine.AttachInteractiveLiquidGlass(pickBtn, LiquidGlassVariant.Regular, isDark, enablePointerTracking: false);
-		Grid.SetColumn(pickBtn, 2);
+		Grid.SetColumn(pickBtn, 3);
 		row.Children.Add(pickBtn);
 
 		var resetBtn = new Button
@@ -4443,7 +4713,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		};
 		resetBtn.Click += (_, _) => ViewModel?.SetCustomPetGif(kind, null);
 		LiquidGlassEngine.AttachInteractiveLiquidGlass(resetBtn, LiquidGlassVariant.Regular, isDark, enablePointerTracking: false);
-		Grid.SetColumn(resetBtn, 3);
+		Grid.SetColumn(resetBtn, 4);
 		row.Children.Add(resetBtn);
 
 		return row;
@@ -4527,6 +4797,7 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		{
 			_petBubbleScaleValueText.Text = $"{ViewModel.PetBubbleScalePercent}%";
 		}
+		UpdatePetAssetStyleButtons();
 		if (_petBubbleStyleCombo != null)
 		{
 			_suppressPetExtraSliderEvents = true;
@@ -4541,23 +4812,71 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			}
 			_suppressPetExtraSliderEvents = false;
 		}
-		if (_petIdlePathText != null)
+		int curStyleIdx = Math.Clamp(ViewModel.PetAssetStyle, 1, 6);
+		string suffix = curStyleIdx switch { 2 => "_v2", 3 => "_v3", 4 => "_v4", 5 => "_v5", 6 => "_v6", _ => string.Empty };
+		void SyncGifRow(string kind, string? customPath, Image? thumb, TextBlock? pathTb)
 		{
-			_petIdlePathText.Text = string.IsNullOrWhiteSpace(ViewModel.PetCustomIdleGifPath)
-				? Loc.T("默认内置")
-				: Path.GetFileName(ViewModel.PetCustomIdleGifPath);
+			string builtInName = $"furina_pet_{kind}{suffix}.gif";
+			if (pathTb != null)
+			{
+				pathTb.Text = string.IsNullOrWhiteSpace(customPath)
+					? Loc.F("预设内置 ({0})", builtInName)
+					: Path.GetFileName(customPath);
+			}
+			if (thumb != null)
+			{
+				try
+				{
+					string resolved = (!string.IsNullOrWhiteSpace(customPath) && File.Exists(customPath))
+						? customPath
+						: Path.Combine(AppContext.BaseDirectory, "Assets", "Pet", builtInName);
+					if (File.Exists(resolved))
+						thumb.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(resolved));
+				}
+				catch { }
+			}
 		}
-		if (_petGroovePathText != null)
+		SyncGifRow("idle", ViewModel.PetCustomIdleGifPath, _petIdleThumb, _petIdlePathText);
+		SyncGifRow("groove", ViewModel.PetCustomGrooveGifPath, _petGrooveThumb, _petGroovePathText);
+		SyncGifRow("click", ViewModel.PetCustomClickGifPath, _petClickThumb, _petClickPathText);
+	}
+
+	private void UpdatePetAssetStyleButtons()
+	{
+		int style = Math.Clamp(ViewModel?.PetAssetStyle ?? 1, 1, 6);
+		foreach (var kv in _petPresetCards)
 		{
-			_petGroovePathText.Text = string.IsNullOrWhiteSpace(ViewModel.PetCustomGrooveGifPath)
-				? Loc.T("默认内置")
-				: Path.GetFileName(ViewModel.PetCustomGrooveGifPath);
+			bool active = kv.Key == style;
+			var card = kv.Value.Card;
+			var check = kv.Value.CheckIcon;
+			check.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+			if (active)
+			{
+				card.Background = new SolidColorBrush(Color.FromArgb(42, 37, 99, 235));
+				card.BorderBrush = new SolidColorBrush(Color.FromArgb(255, 56, 189, 248));
+			}
+			else
+			{
+				card.Background = new SolidColorBrush(Color.FromArgb(18, 148, 163, 184));
+				card.BorderBrush = new SolidColorBrush(Color.FromArgb(48, 148, 163, 184));
+			}
 		}
-		if (_petClickPathText != null)
+	}
+
+	private static void ApplyPetPresetButtonStyle(Button? btn, bool active)
+	{
+		if (btn == null) return;
+		if (active)
 		{
-			_petClickPathText.Text = string.IsNullOrWhiteSpace(ViewModel.PetCustomClickGifPath)
-				? Loc.T("默认内置")
-				: Path.GetFileName(ViewModel.PetCustomClickGifPath);
+			btn.Background = new SolidColorBrush(Color.FromArgb(255, 37, 99, 235));
+			btn.Foreground = new SolidColorBrush(Colors.White);
+			btn.BorderBrush = new SolidColorBrush(Color.FromArgb(255, 37, 99, 235));
+		}
+		else
+		{
+			btn.ClearValue(Control.BackgroundProperty);
+			btn.ClearValue(Control.ForegroundProperty);
+			btn.ClearValue(Control.BorderBrushProperty);
 		}
 	}
 }

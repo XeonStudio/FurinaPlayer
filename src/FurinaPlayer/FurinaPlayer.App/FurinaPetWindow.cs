@@ -156,6 +156,7 @@ public sealed class FurinaPetWindow : IDisposable
 	private string? _customIdlePath;
 	private string? _customGroovePath;
 	private string? _customClickPath;
+	private int _assetStyle = 1;
 
 	private PetAnimState _state = PetAnimState.Idle;
 	private bool _isPlaying;
@@ -233,12 +234,13 @@ public sealed class FurinaPetWindow : IDisposable
 		int workBottom)
 		=> DesktopPetLayout.ClampPetBoundsToWorkArea(savedLeft, savedTop, width, height, workLeft, workTop, workRight, workBottom);
 
-	public FurinaPetWindow(int scalePercent, int? savedLeft, int? savedTop, string? idlePath, string? groovePath, string? clickPath, string? bubbleStyle = null)
+	public FurinaPetWindow(int scalePercent, int? savedLeft, int? savedTop, string? idlePath, string? groovePath, string? clickPath, string? bubbleStyle = null, int assetStyle = 1)
 	{
 		_scalePercent = Math.Clamp(scalePercent, 60, 180);
 		_customIdlePath = idlePath;
 		_customGroovePath = groovePath;
 		_customClickPath = clickPath;
+		_assetStyle = Math.Clamp(assetStyle, 1, 6);
 
 		_bubbleTheme = ResolveBubbleTheme(bubbleStyle);
 		UpdateDimensionsFromScale();
@@ -426,17 +428,17 @@ public sealed class FurinaPetWindow : IDisposable
 			case "idle":
 				_customIdlePath = path;
 				_idleAnim?.Dispose();
-				_idleAnim = LoadGifAnimation(ResolveGifPath(_customIdlePath, "furina_pet_idle.gif"));
+				_idleAnim = LoadGifAnimation(ResolveGifPath(_customIdlePath, GetPresetGifFileName("idle")));
 				break;
 			case "groove":
 				_customGroovePath = path;
 				_grooveAnim?.Dispose();
-				_grooveAnim = LoadGifAnimation(ResolveGifPath(_customGroovePath, "furina_pet_groove.gif"));
+				_grooveAnim = LoadGifAnimation(ResolveGifPath(_customGroovePath, GetPresetGifFileName("groove")));
 				break;
 			case "click":
 				_customClickPath = path;
 				_clickAnim?.Dispose();
-				_clickAnim = LoadGifAnimation(ResolveGifPath(_customClickPath, "furina_pet_click.gif"));
+				_clickAnim = LoadGifAnimation(ResolveGifPath(_customClickPath, GetPresetGifFileName("click")));
 				break;
 		}
 		_frameIndex = 0;
@@ -498,15 +500,63 @@ public sealed class FurinaPetWindow : IDisposable
 			IntPtr.Zero, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
 	}
 
+	public void SetAssetStyle(int style)
+	{
+		if (_disposed) return;
+		int norm = Math.Clamp(style, 1, 6);
+		if (_assetStyle == norm) return;
+		_assetStyle = norm;
+		ReloadAllAnimations();
+		_frameIndex = 0;
+		if (_isVisible)
+		{
+			RenderCurrentFrame();
+			ScheduleNextAnimTick();
+		}
+	}
+
+	public void PreviewState(string state)
+	{
+		if (_disposed || _hwnd == IntPtr.Zero) return;
+		string key = (state ?? string.Empty).Trim().ToLowerInvariant();
+		if (key == "click")
+		{
+			TriggerClickAnimation();
+			return;
+		}
+		KillTimer(_hwnd, TIMER_CLICK_RETURN_ID);
+		_state = key == "groove" ? PetAnimState.Groove : PetAnimState.Idle;
+		_frameIndex = 0;
+		if (_isVisible)
+		{
+			RenderCurrentFrame();
+			ScheduleNextAnimTick();
+		}
+	}
+
+	private string GetPresetGifFileName(string kind)
+	{
+		string suffix = _assetStyle switch
+		{
+			2 => "_v2",
+			3 => "_v3",
+			4 => "_v4",
+			5 => "_v5",
+			6 => "_v6",
+			_ => string.Empty
+		};
+		return $"furina_pet_{kind}{suffix}.gif";
+	}
+
 	private void ReloadAllAnimations()
 	{
 		_idleAnim?.Dispose();
 		_grooveAnim?.Dispose();
 		_clickAnim?.Dispose();
 
-		_idleAnim = LoadGifAnimation(ResolveGifPath(_customIdlePath, "furina_pet_idle.gif"));
-		_grooveAnim = LoadGifAnimation(ResolveGifPath(_customGroovePath, "furina_pet_groove.gif"));
-		_clickAnim = LoadGifAnimation(ResolveGifPath(_customClickPath, "furina_pet_click.gif"));
+		_idleAnim = LoadGifAnimation(ResolveGifPath(_customIdlePath, GetPresetGifFileName("idle")));
+		_grooveAnim = LoadGifAnimation(ResolveGifPath(_customGroovePath, GetPresetGifFileName("groove")));
+		_clickAnim = LoadGifAnimation(ResolveGifPath(_customClickPath, GetPresetGifFileName("click")));
 	}
 
 	private static string ResolveGifPath(string? customPath, string defaultFileName)

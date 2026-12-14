@@ -87,10 +87,11 @@ public sealed partial class SettingsPage
 		{
 			Name = "AudioCheckAndRepairCard",
 			CornerRadius = new CornerRadius(16),
-			Margin = new Thickness(0, 0, 0, 16)
+			BorderThickness = new Thickness(1),
+			Margin = new Thickness(0)
 		};
 
-		var rootStack = new StackPanel { Spacing = 16, Padding = new Thickness(16) };
+		var rootStack = new StackPanel { Spacing = 16 };
 
 		// ── Top Section Header (first TextBlock MUST be "检查与修复" for sidebar & card icon matching) ──
 		var headerGrid = new Grid { ColumnSpacing = 12 };

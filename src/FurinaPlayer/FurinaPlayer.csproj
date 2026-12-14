@@ -6,6 +6,7 @@
     <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
   </PropertyGroup>
   <PropertyGroup>
@@ -70,7 +71,7 @@
   </ItemGroup>
   <Target Name="StampFurinaBuildVersion" BeforeTargets="BeforeCompile">
     <PropertyGroup>
-      <_FurinaBuildVersion>v1.34.02.0004.1207（第 34 次迭代 · 2 项新增功能 · 4 项修复 · 12-07 编译）</_FurinaBuildVersion>
+      <_FurinaBuildVersion>v1.35.03.0004.1214（第 35 次迭代 · 3 项新增功能 · 4 项修复 · 12-14 编译）</_FurinaBuildVersion>
       <_FurinaVersionFile>$(IntermediateOutputPath)FurinaBuildVersion.g.cs</_FurinaVersionFile>
     </PropertyGroup>
     <WriteLinesToFile File="$(_FurinaVersionFile)" Lines="[assembly: System.Reflection.AssemblyMetadata(&quot;FurinaBuildVersion&quot;, &quot;$(_FurinaBuildVersion)&quot;)]" Overwrite="true" WriteOnlyWhenDifferent="true" />

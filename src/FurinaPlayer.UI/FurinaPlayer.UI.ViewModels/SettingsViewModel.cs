@@ -698,6 +698,8 @@ public class SettingsViewModel : ObservableObject
 	public event Action<int>? PetGifSpeedChanged;
 	public event Action<int>? PetBubbleScaleChanged;
 	public event Action<string>? PetBubbleStyleChanged;
+	public event Action<int>? PetAssetStyleChanged;
+	public event Action<string>? PetPreviewStateRequested;
 	public event Action? DynamicWallpaperChanged;
 	public event Action? PetLyricStyleChanged;
 	public event Action<OutputMode, string?, string?, int>? OutputSettingsChanged;
@@ -1016,6 +1018,7 @@ public class SettingsViewModel : ObservableObject
 		OnPropertyChanged(nameof(PetLyricGradientEndColorHex));
 		OnPropertyChanged(nameof(PetLyricHighlightCurrent));
 		OnPropertyChanged(nameof(PetLyricHighlightColorHex));
+		OnPropertyChanged(nameof(PetAssetStyle));
 		OnPropertyChanged(nameof(AutoBackupEnabled));
 		OnPropertyChanged(nameof(AutoBackupMode));
 		OnPropertyChanged(nameof(AutoBackupPeriodDays));
@@ -1853,6 +1856,24 @@ public class SettingsViewModel : ObservableObject
 	}
 
 	public static readonly string[] PetBubbleStyleOrder = { "classic", "crown", "ice", "umbrella", "angel" };
+
+	public int PetAssetStyle
+	{
+		get => Math.Clamp(_settings.PetAssetStyle, 1, 6);
+		set
+		{
+			int norm = Math.Clamp(value, 1, 6);
+			if (_settings.PetAssetStyle != norm)
+			{
+				_settings.PetAssetStyle = norm;
+				OnPropertyChanged(nameof(PetAssetStyle));
+				_settingsService.Save(_settings);
+				PetAssetStyleChanged?.Invoke(norm);
+			}
+		}
+	}
+
+	public void RequestPetPreviewState(string state) => PetPreviewStateRequested?.Invoke(state);
 
 	public string PetBubbleStyle
 	{

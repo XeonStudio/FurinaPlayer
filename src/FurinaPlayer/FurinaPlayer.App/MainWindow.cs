@@ -280,6 +280,8 @@ public sealed class MainWindow : Window, IComponentConnector
 		_settingsVm.PetGifSpeedChanged += speed => DispatcherQueue.TryEnqueue(() => _petWindow?.SetGifSpeed(speed));
 		_settingsVm.PetBubbleScaleChanged += scale => DispatcherQueue.TryEnqueue(() => _petWindow?.SetBubbleScale(scale));
 		_settingsVm.PetBubbleStyleChanged += style => DispatcherQueue.TryEnqueue(() => _petWindow?.SetBubbleStyle(style));
+		_settingsVm.PetAssetStyleChanged += style => DispatcherQueue.TryEnqueue(() => _petWindow?.SetAssetStyle(style));
+		_settingsVm.PetPreviewStateRequested += state => DispatcherQueue.TryEnqueue(() => _petWindow?.PreviewState(state));
 		_settingsVm.PetPositionResetRequested += () => DispatcherQueue.TryEnqueue(() => _petWindow?.ResetPositionToDefault());
 		_settingsVm.PetCustomGifChanged += (kind, path) => DispatcherQueue.TryEnqueue(() => _petWindow?.UpdateCustomGif(kind, path));
 		_settingsVm.PetLyricsChanged += enabled => DispatcherQueue.TryEnqueue(() =>
@@ -1640,7 +1642,8 @@ public sealed class MainWindow : Window, IComponentConnector
 			s.PetCustomIdleGifPath,
 			s.PetCustomGrooveGifPath,
 			s.PetCustomClickGifPath,
-			s.PetBubbleStyle);
+			s.PetBubbleStyle,
+			s.PetAssetStyle);
 		_petWindow.PlayPauseRequested += () => EnqueueTrayTransportAction(() => _engine.TogglePlayPause());
 		_petWindow.NextRequested += () => EnqueueTrayTransportAction(() => _engine.Next());
 		_petWindow.PreviousRequested += () => EnqueueTrayTransportAction(() => _engine.Previous());

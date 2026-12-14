@@ -323,6 +323,7 @@ public sealed class AppSettings
 	public int PetGifSpeedPercent { get; set; } = 100;
 	public int PetBubbleScalePercent { get; set; } = 100;
 	public string PetBubbleStyle { get; set; } = "classic";
+	public int PetAssetStyle { get; set; } = 1;
 
 	// 桌面宠物歌词样式设置
 	public string PetLyricFontFamily { get; set; } = "Microsoft YaHei UI";
