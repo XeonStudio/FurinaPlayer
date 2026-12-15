@@ -4,36 +4,35 @@
 
 # FurinaPlayer
 
+简体中文 | [繁體中文](docs/README.zh-TW.md) | [English](docs/README.en.md) | [Français](docs/README.fr.md) | [Русский](docs/README.ru.md) | [Español](docs/README.es.md) | [日本語](docs/README.ja.md) | [한국어](docs/README.ko.md)
+
 基于 WinUI 3 和 .NET 8 开发的 Windows 本地及流媒体无损音乐播放器，集成实时 DSP 处理、音频编辑、加密格式转换以及多角色桌面宠物。
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
-[![Version](https://img.shields.io/badge/Release-v1.35.03.0004.1214-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
+[![Version](https://img.shields.io/badge/Release-v1.36.01.0002.1215-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-22C55E?style=flat-square)](LICENSE)
 
 </div>
 
 ---
 
-## 更新说明（v1.35.03.0004.1214 · 2026-12-14）
+## 更新说明（v1.36.01.0002.1215 · 2026-12-15）
 
-- 桌面宠物新增至 6 套角色形象：芙宁娜（灵动版）、芙宁娜（经典版）、哥伦比娅、流萤、昔涟与风堇，每套均包含透明底待机、音乐律动和点击互动三态 GIF，并支持在设置中一键切换。
-- 重做桌面宠物设置页，补齐歌词外观样式控制（系统/自定义 `.ttf` / `.otf` 字体、透明度、文字与渐变色、当前句高亮色）以及三态动画预览和自定义 GIF 校验区，同时修正了字体说明文本及动作测试按钮与下方控件的对齐偏差。
-- 将设置页改为左侧分页筛选视图，点击任意侧边栏栏目时右侧仅显示对应设置卡片；统一了全部 8 个卡片的玻璃边框、内边距与显示宽度，并将系统与窗口设置、备份与重置调整为等宽设置行。
-- 修正设置页「关于」区域未在视觉树加载后刷新的问题，同步更新了版本号、多实例 VST3 宿主说明以及 8 种语言的设置词条。
+- 更新并替换桌面宠物部分角色的透明底动画素材：重制昔涟律动（`furina_pet_groove_v5.gif`）、哥伦比娅点击互动（`furina_pet_click_v3.gif`）以及风堇的待机/律动/点击三态 GIF（`v6`），统一为 360x320、16 帧、200 ms/帧。
+- 更新设置页「关于」版本信息，并为仓库补充简体中文、繁体中文、English、Français、Русский、Español、日本語、한국어 8 种语言的完整说明文档。
 
-### 此前主要版本记录（v1.31 - v1.34）
+### 此前主要版本记录（v1.34 - v1.35）
 
-- 补全 8 种语言（简体中文、繁体中文、English、Français、Русский、Español、日本語、한국어）的界面本地化，覆盖主页面、DSP 二级工作台、主题预设说明、32 种音效和 SRC 滤波器描述与各类报错提示。
-- 取消 VST3 效果器机架的单插件启用限制，支持同时挂载多个真实 VST3 插件；修复流媒体模块清空历史搜索后重启重新出现的问题，并优化了工具箱批量转码时的界面响应。
-- 修复音频编辑器点击「VST3 效果架」侧栏页签时的路由回落问题，`AudioEditService.LoadWav/ExportWav` 改用 64 KB 分块读写以降低内存峰值。
-- 接入 OPRA 600 耳机数据库与 Mix Assistant V2；将首页拆分为「首页 / 专辑 / 歌曲 / 音乐收藏」独立视图；采用 WSOLA 算法处理变速变调并将频谱分析升级为 8192 点 Blackman-Harris FFT。
+- 桌面宠物扩展至 6 套角色形象（芙宁娜灵动版、芙宁娜经典版、哥伦比娅、流萤、昔涟、风堇），支持歌词外观样式调节（系统与自定义 `.ttf` / `.otf` 字体、透明度、文字与渐变色、当前句高亮）以及三态动画预览与自定义 GIF 校验。
+- 将设置页调整为左侧分页筛选视图，点击任一侧边栏栏目时右侧仅展示对应设置卡片，统一全部 8 个卡片的玻璃边框、内边距与宽度。
+- 补全 8 种语言界面本地化，取消 VST3 效果器机架的单插件启用限制，修复流媒体历史搜索清空回弹问题，并优化批量格式转换时的界面响应。
 
 ---
 
 ## 桌面宠物与多角色展示
 
-桌面宠物悬浮在屏幕角落，会随音乐播放状态在待机（`Idle`）和律动（`Groove`）间切换，点击角色时触发互动动画（`Click`）。下表展示内置的 6 套角色及芙宁娜三态互动效果：
+桌面宠物悬浮在屏幕角落，随播放状态在待机（`Idle`）和律动（`Groove`）间切换，点击角色时播放互动动画（`Click`）。下表展示内置的 6 套角色及芙宁娜三态互动效果：
 
 <div align="center">
 
@@ -87,7 +86,7 @@
 
 ## 下载与运行
 
-1. 从 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下载 `FurinaPlayer-v1.35.03.0004.1214-win-x64.zip`。
+1. 从 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下载 `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip`。
 2. 解压后直接运行 `FurinaPlayer.exe`（已打包自包含 .NET 8 运行时与 LibVLC 依赖，无需单独配置运行环境）。
 3. 系统要求：Windows 10 1809（Build 17763）或 Windows 11，64 位（x64）。
 
