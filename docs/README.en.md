@@ -6,7 +6,7 @@
 
 [简体中文](../README.md) | [繁體中文](README.zh-TW.md) | English | [Français](README.fr.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-A Windows lossless music player built with WinUI 3 and .NET 8 for local libraries and streaming playback, with real-time DSP, audio editing, encrypted format conversion, and desktop pet characters.
+A Windows lossless music player built with WinUI 3 and .NET 8 for local libraries and streaming playback, combining a 14-stage real-time DSP chain, Insight Pro style metering and spectral analysis, concurrent multi-instance VST3 plugin hosting, offline waveform editing, encrypted audio decryption, and pure-tone hearing compensation.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
@@ -17,74 +17,58 @@ A Windows lossless music player built with WinUI 3 and .NET 8 for local librarie
 
 ---
 
-## What Changed (v1.36.01.0002.1215 · 2026-12-15)
+## Audio Metering & Analysis Algorithms
 
-- Updated transparent-background GIF animations for several desktop pet characters: Cyrene groove (`furina_pet_groove_v5.gif`), Columbina click (`furina_pet_click_v3.gif`), and all three states for Hyacine (`v6`), standardized at 360x320, 16 frames, 200 ms per frame.
-- Updated the About section version stamp and added localized README introductions for all 8 supported UI languages.
+FurinaPlayer includes two dedicated metering and visualization pipelines that run on real-time playback PCM buffers as well as offline editor selections:
 
-### Previous Highlights (v1.34 - v1.35)
-
-- Expanded the desktop pet roster to 6 characters (Furina Dynamic, Furina Classic, Columbina, Firefly, Cyrene, and Hyacine), added lyric bubble font/color/gradient controls, and unified the 3-state preview and custom GIF verification panel.
-- Switched the Settings page to single-category sidebar navigation so selecting a category displays only its card, with consistent margins, padding, and glass borders across all 8 sections.
-- Completed 8-language localization across the app, added concurrent multi-instance VST3 plugin hosting, fixed streaming search history persistence, and eliminated UI stalls during large batch conversions.
-
----
-
-## Desktop Pet Roster
-
-The desktop pet sits on your screen corner, switching between `Idle` when paused and `Groove` during playback, and plays a `Click` reaction when clicked.
-
-<div align="center">
-
-| Furina (Dynamic) | Furina (Classic) | Columbina | Firefly | Cyrene | Hyacine |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="media/furina_pet_idle.gif" width="120" alt="Furina Dynamic" /> | <img src="media/pet_furina_classic.gif" width="120" alt="Furina Classic" /> | <img src="media/pet_columbina.gif" width="120" alt="Columbina" /> | <img src="media/pet_firefly.gif" width="120" alt="Firefly" /> | <img src="media/pet_cyrene.gif" width="120" alt="Cyrene" /> | <img src="media/pet_hyacine.gif" width="120" alt="Hyacine" /> |
-
-<br/>
-
-| Paused / Idle (`Idle`) | Playing / Groove (`Groove`) | Interaction (`Click`) |
-| :---: | :---: | :---: |
-| <img src="media/furina_pet_idle.gif" width="150" alt="Idle" /> | <img src="media/furina_pet_groove.gif" width="150" alt="Groove" /> | <img src="media/furina_pet_click.gif" width="150" alt="Click" /> |
-
-</div>
+- **Insight Pro Analyzer (`InsightProAnalyzer`)**
+  - **8192-Point Blackman-Harris FFT & 3D Spectrogram**: Computes 20 Hz - 20 kHz spectral energy mapped to 128 logarithmic bands with peak-hold alongside 64x64 3D spectrogram slices.
+  - **ITU-R BS.1770-4 Dual-Gated Loudness & LRA**: Applies two-stage K-weighting filters to measure Momentary (400 ms), Short-Term (3 s), and dual-gated Integrated loudness (-70 LKFS absolute gate + -10 LU relative gate) plus EBU Tech 3342 LRA with a 240-point history graph against Streaming (-14), Apple (-16), EBU R128 (-23), ATSC A/85 (-24), and CD (-9) targets.
+  - **4x Polyphase Oversampled True Peak (dBTP)**: Detects inter-sample peaks prior to DAC reconstruction.
+  - **Stereo Field & Phase Vectorscope**: Computes stereo correlation, phase difference angle, channel balance, and up to 512 / 2048-point Polar and Lissajous vector plots.
+- **ReplayGain Loudness Scanner (`ReplayGainScannerService`)**
+  - Uses BS.1770-4 K-weighting with 400 ms windows at 75% overlap (100 ms hop) to compute integrated LUFS, true peak, and suggested replay gain targeting -18 LUFS.
+- **Audition DAW Dual-Track Waveform & STFT Spectrogram**
+  - Renders high-density stereo waveform envelopes and 768x80 STFT spectrograms for both local tracks and buffered online streams (`StreamAudioCache`).
 
 ---
 
-## Screenshots
+## Real-Time DSP Processing Pipeline
+
+Running over LibVLC and NAudio (WASAPI shared/exclusive and ASIO), `FurinaPlayerDspChain` chains 14 modular processors:
+
+- **Dual-Stage Parametric EQ & OPRA 600 Calibration (`FurinaPlayerEqProcessor`, `OpraDatabaseService`)**: 10-band RBJ biquad parametric EQ paired with an independent headphone calibration stage backed by 714 vendors, 6,230 headphone models, and 12,594 AutoEQ profiles. Mix Assistant V2 generates target-matched curves with anti-clipping headroom bounds.
+- **Polyphase Sinc / Minimum-Phase SRC & Noise Shaping (`FurinaPlayerPcmResampler`)**: Supports family-locked upsampling up to 384 kHz (44.1k -> 176.4k -> 352.8k; 48k -> 192k -> 384k) with Kaiser, Gaussian Long/Short, Blackman-Harris, Hann, Steep, and FFT-cepstral minimum-phase FIR filters, AVX2/`Vector<float>` SIMD acceleration, and TPDF / 5th-order / 9th-order psychoacoustic noise-shaped dithering.
+- **Delta-Sigma PCM-to-DSD Modulator & DoP (`FurinaPlayerSdmModulator`)**: 3rd/5th/7th-order real-time noise shaping (-216.9 dB in-band NTF suppression at 1 kHz) supporting DSD64 - DSD512 and `0x05` / `0xFA` DoP framing.
+- **Phase-Coherent WSOLA Time & Pitch (`FurinaRadiusTimePitchProcessor`)**: Combines stereo-linked normalized cross-correlation (NCC) alignment, 50% normalized Hann overlap-add, and 4-point Catmull-Rom cubic interpolation across 0.50x - 2.00x speed and +/-12 semitones.
+- **Concurrent Multi-Instance VST3 Host (`Vst3NativeHost`, `Vst3Manager`)**: Hosts multiple real `.vst3` plugins simultaneously via native COM (`IComponent`, `IAudioProcessor`, `IEditController`, `IConnectionPoint`) with state persistence.
+- **Spatial Studio, Pure-Tone Audiometry & Diagnostics**: Includes BS2B/ITD crossfeed and channel matrix tools, true-peak safety limiting, a -10 dBFS safety-capped pure-tone hearing test linked to 10-band EQ compensation (`HearingTestService`), and a 6-stage audio output diagnostic and repair assistant.
+
+---
+
+## Live Feature Screenshots
 
 <div align="center">
 
-| Desktop Pet & State Verification | Paginated Settings (System & Window) |
+| Insight Pro Analyzer (Spectrum / LUFS / Sound Field / 3D) | 14-Stage DSP & 10-Band Parametric EQ |
 | :---: | :---: |
-| <img src="media/screen_settings_pet.png" width="460" alt="Desktop Pet Settings" /> | <img src="media/screen_settings_system.png" width="460" alt="System Settings" /> |
-| Library Home & Listening Heatmap | Now Playing & Presentation Lyric Themes |
-| <img src="media/screen_home.png" width="460" alt="Home View" /> | <img src="media/screen_nowplaying_ppt.png" width="460" alt="Now Playing PPT Theme" /> |
-| DSP Rack & OPRA Calibration | Pure-Tone Hearing Test & EQ Compensation |
-| <img src="media/screen_dsp.png" width="460" alt="DSP Rack" /> | <img src="media/screen_toolbox_hearing.png" width="460" alt="Hearing Test" /> |
+| <img src="media/screen_insight_pro.png" width="460" alt="Insight Pro Analyzer" /> | <img src="media/screen_dsp.png" width="460" alt="DSP Rack" /> |
+| Audition DAW Waveform & STFT View | Pure-Tone Hearing Test & EQ Compensation |
+| <img src="media/screen_nowplaying_daw.png" width="460" alt="Audition DAW View" /> | <img src="media/screen_toolbox_hearing.png" width="460" alt="Hearing Test" /> |
+| Encrypted Audio Decryption & Batch Converter | 6-Stage Audio Output Check & Repair |
+| <img src="media/screen_toolbox_converter.png" width="460" alt="Toolbox Converter" /> | <img src="media/screen_check_repair.png" width="460" alt="Audio Check and Repair" /> |
 
 </div>
 
 ---
 
-## Features Overview
+## Desktop Pet & Download
 
-| Area | Details |
-| :--- | :--- |
-| Playback Engine | Built on LibVLC and NAudio (WASAPI shared/exclusive and ASIO) for FLAC, APE, WAV, DSD, ALAC, AAC, MP3, and OGG, with playback position memory, gapless transitions, and output diagnostics. |
-| DSP & Effects | 10-band parametric EQ, Mix Assistant V2, OPRA headphone calibration (700+ vendors / 6,000+ models), spatial soundstage studio, 32 real-time effects, limiter, multi-stage resampler, PCM-to-DSD, and concurrent multi-instance VST3 hosting. |
-| Audio Editor & Analysis | Waveform trimming, fades, loudness normalization, 8192-point FFT spectrum and phase metering, and WSOLA real-time speed/pitch preview. |
-| Toolbox | Decrypts NCM, MGG, and KGM files, runs batch lossless transcoding via FFmpeg, edits batch metadata tags, and includes a pure-tone hearing test linked to EQ compensation. |
-| Library & Desktop Pet | SQLite / EF Core local library, custom playlist ordering, multi-threaded metadata lookup, live wallpaper support, fullscreen lyric themes, and 6 desktop pet characters with custom font and bubble styling. |
-
----
-
-## Download & Run
+FurinaPlayer also includes a lightweight corner desktop pet (`Idle`, `Groove`, `Click`) with 6 transparent 360x320 character presets (Furina Dynamic/Classic, Columbina, Firefly, Cyrene, Hyacine), custom GIF validation, and lyric bubble font styling, alongside full 8-language localization.
 
 1. Download `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip` from [Releases](https://github.com/XeonStudio/FurinaPlayer/releases).
-2. Extract the archive and run `FurinaPlayer.exe` (self-contained .NET 8 runtime and LibVLC dependencies are included).
+2. Extract the archive and run `FurinaPlayer.exe` (self-contained .NET 8 runtime and LibVLC are included).
 3. Requirements: Windows 10 1809 (Build 17763) or Windows 11, 64-bit (x64).
-
-### Build from Source
 
 ```powershell
 dotnet build src\FurinaPlayer\FurinaPlayer.csproj -c Release -p:Platform=x64

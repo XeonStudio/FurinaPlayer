@@ -6,7 +6,7 @@
 
 [简体中文](../README.md) | 繁體中文 | [English](README.en.md) | [Français](README.fr.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
-基於 WinUI 3 與 .NET 8 開發的 Windows 本機及串流無損音樂播放器，整合即時 DSP 處理、音訊編輯、加密格式轉換與多角色桌面寵物。
+基於 WinUI 3 與 .NET 8 開發的 Windows 本機及串流無損音樂播放器，整合 14 級即時 DSP 處理管線、Insight Pro 等級音訊監測分析、多實例並發 VST3 外掛宿主、離線波形編輯、加密格式解密轉檔與純音聽力補償。
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
@@ -17,74 +17,41 @@
 
 ---
 
-## 更新說明（v1.36.01.0002.1215 · 2026-12-15）
+## 音訊監測與分析演算法
 
-- 更新並替換桌面寵物部分角色的透明底動畫素材：重製昔漣律動（`furina_pet_groove_v5.gif`）、哥倫比婭點擊互動（`furina_pet_click_v3.gif`）以及風堇的待機/律動/點擊三態 GIF（`v6`），統一為 360x320、16 幀、200 ms/幀。
-- 更新設定頁「關於」版本資訊，並為倉庫補齊 8 種語言的地區化專案說明文件。
+- **Insight Pro 監測分析器（`InsightProAnalyzer`）**：採用 8192 點 Blackman-Harris 窗 FFT 計算 20 Hz - 20 kHz 頻譜（128 頻段對數映射與峰值保持）及 64x64 3D 語譜圖切片；內建 ITU-R BS.1770-4 雙級 K 加權響度計量（Momentary 400 ms、Short-Term 3 s、雙門限 Integrated LUFS 與 EBU Tech 3342 LRA，含 240 點歷史曲線）、4 倍多相過取樣真峰值（dBTP）以及 Polar / Lissajous 聲場相位分析。
+- **ReplayGain 背景掃描（`ReplayGainScannerService`）**：依 BS.1770-4 濾波器以 400 ms 窗長與 75% 重疊統計全曲響度，預設以 -18 LUFS 計算回放增益建議。
+- **Audition DAW 雙軌波形與 STFT 檢視**：支援高密度立體聲波形包絡與 768x80 STFT 時頻熱圖，並可透過 `StreamAudioCache` 直接對串流曲目即時分析。
 
-### 先前主要版本紀錄（v1.34 - v1.35）
+## 核心音訊處理（DSP）演算法
 
-- 桌面寵物擴展至 6 套角色形象（芙寧娜靈動版、芙寧娜經典版、哥倫比婭、流螢、昔漣、風堇），支援歌詞外觀樣式調整（系統與自訂 `.ttf` / `.otf` 字體、透明度、文字與漸層色、目前句高亮）以及三態動畫預覽與自訂 GIF 校驗。
-- 將設定頁調整為左側分頁篩選檢視，點選任一側邊欄項目時右側僅顯示對應設定卡片，統一全部 8 個卡片的玻璃邊框、內邊距與顯示寬度。
-- 補全 8 種語言介面在地化，取消 VST3 效果器機架的單外掛啟用限制，修復串流搜尋紀錄清空後重啟再現的問題，並改善批次格式轉換時的介面回應。
+`FurinaPlayerDspChain` 包含 14 級串聯處理器：
+- **雙級參數等化器與 OPRA 600 耳機校準**：10 段 RBJ 雙二階（Biquad）參數 EQ 搭配獨立耳機校準級，內建 714 家廠商 / 6,230 款型號 / 12,594 條 AutoEQ 曲線，並由 Mix Assistant V2 依頻譜分布與安全餘量自動產生補償曲線。
+- **多相 Sinc / 最小相位重取樣（`FurinaPlayerPcmResampler`）**：最高同族升頻至 384 kHz，支援 Kaiser、Gaussian Long/Short、Blackman-Harris、Hann、Steep 與 FFT 倒譜最小相位 FIR 濾波器，結合 AVX2/`Vector<float>` SIMD 加速與 TPDF / 5 階 / 9 階噪聲整形抖動。
+- **Δ-Σ PCM 轉 DSD 調變器（`FurinaPlayerSdmModulator`）**：支援 3/5/7 階即時噪聲整形（1 kHz 頻帶內抑制達 -216.9 dB）、DSD64 - DSD512 與 `0x05` / `0xFA` DoP 封裝直通。
+- **相位一致 WSOLA 變速變調（`FurinaRadiusTimePitchProcessor`）**：於 0.50x - 2.00x 變速與 ±12 半音變調間採用立體聲連動 NCC 波形對齊、50% 歸一 Hann 窗疊加與 4 點 Catmull-Rom 三次插值。
+- **多實例並發 VST3 宿主與聽力補償**：透過原生 COM 介面同時掛載多個真實 `.vst3` 外掛串聯處理；內建 -10 dBFS 安全限幅純音聽力檢測並可一鍵寫入 10 段 EQ 補償曲線，另有 6 段輸出鏈路排障助手。
 
----
-
-## 桌面寵物與多角色展示
-
-桌面寵物懸浮於螢幕角落，會隨音樂播放狀態在待機（`Idle`）與律動（`Groove`）間切換，點擊角色時播放互動動畫（`Click`）。
-
-<div align="center">
-
-| 芙寧娜 · 靈動版 | 芙寧娜 · 經典版 | 哥倫比婭 | 流螢 | 昔漣 | 風堇 |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="media/furina_pet_idle.gif" width="120" alt="芙寧娜靈動版" /> | <img src="media/pet_furina_classic.gif" width="120" alt="芙寧娜經典版" /> | <img src="media/pet_columbina.gif" width="120" alt="哥倫比婭" /> | <img src="media/pet_firefly.gif" width="120" alt="流螢" /> | <img src="media/pet_cyrene.gif" width="120" alt="昔漣" /> | <img src="media/pet_hyacine.gif" width="120" alt="風堇" /> |
-
-<br/>
-
-| 音樂暫停 / 待機 (`Idle`) | 音樂播放律動 (`Groove`) | 桌寵點擊互動 (`Click`) |
-| :---: | :---: | :---: |
-| <img src="media/furina_pet_idle.gif" width="150" alt="Idle" /> | <img src="media/furina_pet_groove.gif" width="150" alt="Groove" /> | <img src="media/furina_pet_click.gif" width="150" alt="Click" /> |
-
-</div>
-
----
-
-## 介面展示
+## 特色功能實機展示
 
 <div align="center">
 
-| 桌面寵物設定與三態校驗 | 分頁式設定中心（系統與視窗設定） |
+| Insight Pro 監測分析（頻譜 / LUFS / 聲場 / 3D 語譜） | 14 級即時 DSP 與 10 段參數等化器 |
 | :---: | :---: |
-| <img src="media/screen_settings_pet.png" width="460" alt="Desktop Pet Settings" /> | <img src="media/screen_settings_system.png" width="460" alt="System Settings" /> |
-| 曲庫首頁與聽歌熱力圖 | 正在播放與簡報風格歌詞主題 |
-| <img src="media/screen_home.png" width="460" alt="Home View" /> | <img src="media/screen_nowplaying_ppt.png" width="460" alt="Now Playing PPT Theme" /> |
-| 效果器機架與 OPRA 校準 | 純音聽力檢測與 EQ 補償連動 |
-| <img src="media/screen_dsp.png" width="460" alt="DSP Rack" /> | <img src="media/screen_toolbox_hearing.png" width="460" alt="Hearing Test" /> |
+| <img src="media/screen_insight_pro.png" width="460" alt="Insight Pro Analyzer" /> | <img src="media/screen_dsp.png" width="460" alt="DSP Rack" /> |
+| Audition DAW 雙軌波形與 STFT 時頻圖 | 純音聽力檢測與 EQ 補償連動 |
+| <img src="media/screen_nowplaying_daw.png" width="460" alt="Audition DAW View" /> | <img src="media/screen_toolbox_hearing.png" width="460" alt="Hearing Test" /> |
+| 加密音訊解密與批次無損轉檔工具箱 | 6 段音訊輸出鏈路診斷與修復助手 |
+| <img src="media/screen_toolbox_converter.png" width="460" alt="Toolbox Converter" /> | <img src="media/screen_check_repair.png" width="460" alt="Audio Check and Repair" /> |
 
 </div>
 
----
+## 桌面寵物與下載建置
 
-## 功能概覽
+播放器另附輕量化桌面寵物（內建芙寧娜靈動版、芙寧娜經典版、哥倫比婭、流螢、昔漣、風堇 6 套 360x320 透明底角色與自訂 GIF / 歌詞氣泡字體設定）。
 
-| 模組 | 說明 |
-| :--- | :--- |
-| 播放引擎 | 基於 LibVLC 與 NAudio（支援 WASAPI 共用/獨佔與 ASIO），可播放 FLAC、APE、WAV、DSD、ALAC、AAC、MP3、OGG 等格式，支援播放進度記憶、無縫切換與輸出狀態排查。 |
-| DSP 與效果器 | 提供 10 段參數等化器、Mix Assistant V2、OPRA 耳機校準（700+ 廠商 / 6,000+ 型號）、空間聲場工作台、32 種即時音效、壓限器、多階重取樣、PCM 轉 DSD 以及多實例並發 VST3 機架。 |
-| 音訊編輯與分析 | 支援波形裁剪、淡入淡出與響度標準化，內建 8192 點頻譜與相位分析，以及 WSOLA 即時變速變調試聽。 |
-| 工具箱 | 支援 NCM、MGG、KGM 等加密音訊解密與批次無損轉檔，提供批次標籤整理，以及可連動產生 EQ 補償曲線的純音聽力檢測。 |
-| 曲庫與桌面寵物 | 基於 SQLite / EF Core 管理本機曲庫與自訂排序收藏，支援多執行緒中繼資料補全、動態桌布、全螢幕歌詞主題以及 6 套可自訂字體與歌詞氣泡樣式的桌面寵物。 |
-
----
-
-## 下載與執行
-
-1. 從 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下載 `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip`。
-2. 解壓縮後直接執行 `FurinaPlayer.exe`（已封裝自包含 .NET 8 執行階段與 LibVLC 相依元件，無需額外安裝環境）。
-3. 系統需求：Windows 10 1809（Build 17763）或 Windows 11，64 位元（x64）。
-
-### 從原始碼建置
+1. 從 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下載 `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip`，解壓後直接執行 `FurinaPlayer.exe`（已包含 .NET 8 執行階段與 LibVLC）。
+2. 系統需求：Windows 10 1809（Build 17763）或 Windows 11，64 位元（x64）。
 
 ```powershell
 dotnet build src\FurinaPlayer\FurinaPlayer.csproj -c Release -p:Platform=x64

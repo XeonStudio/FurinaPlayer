@@ -6,7 +6,7 @@
 
 [简体中文](../README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [Français](README.fr.md) | [Русский](README.ru.md) | [Español](README.es.md) | [日本語](README.ja.md) | 한국어
 
-WinUI 3와 .NET 8 기반으로 제작된 Windows 로컬 및 스트리밍 무손실 음악 플레이어입니다. 실시간 DSP 처리, 오디오 편집, 암호화 포맷 변환 및 데스크톱 펫 기능을 제공합니다.
+WinUI 3와 .NET 8 기반 Windows용 로컬 및 스트리밍 무손실 음악 플레이어입니다. 14단계 실시간 DSP 파이프라인, Insight Pro급 오디오 계측·스펙트럼 분석, 다중 인스턴스 VST3 호스트, 파형 편집, 암호화 포맷 복호화 및 순음 청력 보정을 통합했습니다.
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
@@ -17,50 +17,41 @@ WinUI 3와 .NET 8 기반으로 제작된 Windows 로컬 및 스트리밍 무손�
 
 ---
 
-## 업데이트 내역 (v1.36.01.0002.1215 · 2026-12-15)
+## 오디오 모니터링 및 분석 알고리즘
 
-- 일부 데스크톱 펫 캐릭터의 투명 배경 GIF 애니메이션을 교체했습니다. 키레네 리듬(`furina_pet_groove_v5.gif`), 콜롬비나 클릭(`furina_pet_click_v3.gif`), 히아신 대기/리듬/클릭 3종(`v6`)을 360x320, 16프레임, 200 ms/프레임 규격으로 통일했습니다.
-- 설정의 정보 페이지 버전 표기를 갱신하고 8개 언어별 저장소 안내 문서를 추가했습니다.
+- **Insight Pro 분석기 (`InsightProAnalyzer`)**: 8192포인트 Blackman-Harris 창 FFT를 128개 로그 대역으로 매핑(피크 홀드 지원)하고 64x64 3D 스펙트로그램을 생성합니다. ITU-R BS.1770-4 K-가중치 필터로 Momentary(400 ms), Short-Term(3 s), 이중 게이트 Integrated LUFS 및 EBU Tech 3342 LRA(240포인트 이력)를 측정하며, 4배 다상 오버샘플링 True Peak(dBTP)와 Polar / Lissajous 위상 벡터스코프를 제공합니다.
+- **ReplayGain 스캐너 (`ReplayGainScannerService`)**: 400 ms 창, 75% 중첩(100 ms 간격)의 BS.1770-4 필터로 -18 LUFS 기준 재생 게인을 산출합니다.
+- **Audition DAW 파형 및 STFT 뷰**: 고밀도 스테레오 파형 엔벨로프와 768x80 STFT 스펙트로그램을 실시간 및 스트리밍 캐시(`StreamAudioCache`) 데이터에서 직접 렌더링합니다.
 
-### 이전 주요 변경 사항 (v1.34 - v1.35)
+## 실시간 DSP 처리 알고리즘
 
-- 데스크톱 펫을 6종 캐릭터(푸리나 생동감 버전, 푸리나 클래식 버전, 콜롬비나, 반디, 키레네, 히아신)로 확장하고 가사 글꼴, 투명도, 그라데이션 및 3상태 미리보기 UI를 개편했습니다.
-- 설정 화면 좌측 사이드바를 선택한 항목만 표시하는 단일 카드 보기로 전환하고, 8개 설정 카드의 여백과 너비를 통일했습니다.
-- 8개 언어 현지화 보완, 다중 VST3 플러그인 동시 구동 지원, 스트리밍 검색 기록 삭제 유지 수정 및 대량 포맷 변환 시 UI 멈춤 현상을 개선했습니다.
+WASAPI(공유/단독) 및 ASIO 출력 위에서 `FurinaPlayerDspChain`이 14개 프로세서를 직렬 구동합니다:
+- **이중 스테이지 파라메트릭 EQ & OPRA 600 보정**: 10밴드 RBJ 바이쿼드 EQ와 독립 헤드폰 보정단(714개 브랜드 / 6,230개 모델 / 12,594개 AutoEQ 프로필)을 결합하고 Mix Assistant V2로 클리핑 방지 커브를 생성합니다.
+- **다상 Sinc / 최소 위상 리샘플러 (`FurinaPlayerPcmResampler`)**: 최대 384 kHz 동기 업샘플링, Kaiser / Gaussian / Blackman-Harris / Hann / Steep / FFT 켑스트럼 최소 위상 FIR 필터, AVX2/`Vector<float>` SIMD 가속 및 TPDF / 5차·9차 노이즈 셰이핑 디더를 지원합니다.
+- **Δ-Σ PCM-to-DSD 변조기 (`FurinaPlayerSdmModulator`)**: 3/5/7차 노이즈 셰이핑(1 kHz 대역 내 -216.9 dB 억제), DSD64 - DSD512 및 `0x05` / `0xFA` DoP 전송을 구현했습니다.
+- **위상 정합 WSOLA 속도·음정 변환 (`FurinaRadiusTimePitchProcessor`)**: 스테레오 연동 NCC 파형 정렬, 50% 정규화 Hann 창 중첩 및 4포인트 Catmull-Rom 3차 보간으로 0.50x - 2.00x 배속 및 ±12반음 조절을 처리합니다.
+- **네이티브 다중 VST3 호스트 및 청력 보정**: COM 기반 다중 `.vst3` 플러그인 직렬 구동, -10 dBFS 안전 제한 순음 청력 테스트(10밴드 EQ 연동) 및 6단계 출력 경로 진단 도구를 포함합니다.
 
----
-
-## 데스크톱 펫 캐릭터
-
-<div align="center">
-
-| 푸리나 (생동감) | 푸리나 (클래식) | 콜롬비나 | 반디 | 키레네 | 히아신 |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="media/furina_pet_idle.gif" width="120" alt="푸리나 생동감" /> | <img src="media/pet_furina_classic.gif" width="120" alt="푸리나 클래식" /> | <img src="media/pet_columbina.gif" width="120" alt="콜롬비나" /> | <img src="media/pet_firefly.gif" width="120" alt="반디" /> | <img src="media/pet_cyrene.gif" width="120" alt="키레네" /> | <img src="media/pet_hyacine.gif" width="120" alt="히아신" /> |
-
-</div>
-
----
-
-## 화면 미리보기
+## 주요 기능 스크린샷
 
 <div align="center">
 
-| 데스크톱 펫 설정 | 카테고리별 설정 화면 |
+| Insight Pro 계측 및 스펙트럼 분석 | 14단계 실시간 DSP 및 10밴드 EQ |
 | :---: | :---: |
-| <img src="media/screen_settings_pet.png" width="460" alt="Desktop Pet Settings" /> | <img src="media/screen_settings_system.png" width="460" alt="System Settings" /> |
-| 홈 및 감상 히트맵 | 재생 화면 및 프레젠테이션 가사 |
-| <img src="media/screen_home.png" width="460" alt="Home View" /> | <img src="media/screen_nowplaying_ppt.png" width="460" alt="Now Playing PPT Theme" /> |
+| <img src="media/screen_insight_pro.png" width="460" alt="Insight Pro Analyzer" /> | <img src="media/screen_dsp.png" width="460" alt="DSP Rack" /> |
+| Audition DAW 파형 및 STFT 분석 | 순음 청력 테스트 및 EQ 보정 연동 |
+| <img src="media/screen_nowplaying_daw.png" width="460" alt="Audition DAW View" /> | <img src="media/screen_toolbox_hearing.png" width="460" alt="Hearing Test" /> |
+| 암호화 음원 복호화 및 일괄 변환 | 6단계 오디오 출력 진단 및 복구 |
+| <img src="media/screen_toolbox_converter.png" width="460" alt="Toolbox Converter" /> | <img src="media/screen_check_repair.png" width="460" alt="Audio Check and Repair" /> |
 
 </div>
 
----
+## 데스크톱 펫, 다운로드 및 빌드
 
-## 다운로드 및 빌드
+투명 배경 360x320 캐릭터 6종(글꼴 및 가사 말풍선 설정 지원)으로 구성된 경량 데스크톱 펫과 8개 언어 UI를 함께 제공합니다.
 
-1. [Releases](https://github.com/XeonStudio/FurinaPlayer/releases)에서 `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip`을 다운로드합니다.
-2. 압축을 푼 뒤 `FurinaPlayer.exe`를 바로 실행할 수 있습니다(.NET 8 자체 포함 런타임 및 LibVLC 포함).
-3. 시스템 요구 사항: Windows 10 1809(Build 17763) 또는 Windows 11, 64비트(x64).
+1. [Releases](https://github.com/XeonStudio/FurinaPlayer/releases)에서 `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip`을 내려받아 압축을 푼 뒤 `FurinaPlayer.exe`를 실행합니다(.NET 8 런타임 및 LibVLC 포함).
+2. 시스템 요구 사항: Windows 10 1809(Build 17763) 또는 Windows 11, 64비트(x64).
 
 ```powershell
 dotnet build src\FurinaPlayer\FurinaPlayer.csproj -c Release -p:Platform=x64
