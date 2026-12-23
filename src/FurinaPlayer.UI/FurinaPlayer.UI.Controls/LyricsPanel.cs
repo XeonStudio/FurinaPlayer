@@ -69,10 +69,17 @@ public sealed class LyricsPanel : UserControl, IComponentConnector
 
 	public void Attach(NowPlayingViewModel vm)
 	{
+		if (_vm != null)
+		{
+			_vm.PropertyChanged -= OnVmPropertyChanged;
+		}
 		_vm = vm;
+		vm.PropertyChanged -= OnVmPropertyChanged;
 		vm.PropertyChanged += OnVmPropertyChanged;
 		LyricList.ItemsSource = vm.LyricLines;
 		SourceText.Text = vm.LyricSource;
+		_lastHighlightIndex = -1;
+		UpdateHighlight();
 	}
 
 	public void Detach()

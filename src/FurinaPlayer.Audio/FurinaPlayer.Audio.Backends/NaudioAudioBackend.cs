@@ -136,7 +136,7 @@ internal sealed class NaudioAudioBackend : IAudioBackend, ISwitchStoppableBacken
 
 	public int OutputSampleRate => _naudio.OutputSampleRate;
 
-	public TimeSpan Position => _naudio.Position;
+	public TimeSpan Position => (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _stoppedSinceOpen) != 0) ? TimeSpan.Zero : _naudio.Position;
 
 	public TimeSpan Duration => _naudio.Duration;
 

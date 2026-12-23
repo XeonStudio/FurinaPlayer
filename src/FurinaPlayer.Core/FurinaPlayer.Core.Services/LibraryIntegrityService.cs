@@ -174,7 +174,8 @@ public sealed class LibraryIntegrityService
 
 		bool metaUpdated = false;
 		bool lyricsUpdated = false;
-		bool coverUpdated = false;
+		bool embeddedCoverUpdated = false;
+		bool dbCoverUpdated = false;
 		bool fileModified = false;
 
 		// 1. 本地互相补齐：若数据库有封面文件但音频未内嵌，则写入音频；若音频有内嵌封面但数据库缺失，则提取缓存
@@ -187,7 +188,7 @@ public sealed class LibraryIntegrityService
 				{
 					atl.EmbeddedPictures.Add(PictureInfo.fromBinaryData(diskCover, PictureInfo.PIC_TYPE.Front));
 					needCover = false;
-					coverUpdated = true;
+					embeddedCoverUpdated = true;
 					fileModified = true;
 				}
 			}
@@ -306,7 +307,7 @@ public sealed class LibraryIntegrityService
 						{
 							atl.EmbeddedPictures.Add(PictureInfo.fromBinaryData(imgBytes, PictureInfo.PIC_TYPE.Front));
 							needCover = false;
-							coverUpdated = true;
+							embeddedCoverUpdated = true;
 							fileModified = true;
 						}
 						if (needDbCover)
@@ -314,37 +315,54 @@ public sealed class LibraryIntegrityService
 							string savedCover = SaveCoverToCache(track.FilePath, imgBytes);
 							track.CoverPath = savedCover;
 							needDbCover = false;
-							coverUpdated = true;
+							dbCoverUpdated = true;
 						}
 					}
 				}
 			}
 		}
 
+		bool fileSaveSucceeded = true;
 		if (fileModified)
 		{
-			atl.Save();
+			try
+			{
+				fileSaveSucceeded = atl.Save();
+			}
+			catch
+			{
+				fileSaveSucceeded = false;
+			}
+			if (!fileSaveSucceeded)
+			{
+				metaUpdated = false;
+				lyricsUpdated = false;
+				embeddedCoverUpdated = false;
+			}
 		}
 
 		string? extractedCover = null;
 		if (needDbCover && atl.EmbeddedPictures.Count > 0 && atl.EmbeddedPictures[0].PictureData is { Length: > 64 } embPic)
 		{
 			extractedCover = SaveCoverToCache(track.FilePath, embPic);
-			coverUpdated = true;
+			dbCoverUpdated = true;
 		}
+
+		bool coverUpdated = embeddedCoverUpdated || dbCoverUpdated;
+		bool failed = fileModified && !fileSaveSucceeded && !dbCoverUpdated;
 
 		if (metaUpdated || lyricsUpdated || coverUpdated)
 		{
 			await _library.UpdateTrackIntegrityAsync(
 				track.Id,
-				IsMissingText(atl.Title) ? null : atl.Title,
-				IsMissingText(atl.Artist) ? null : atl.Artist,
-				IsMissingText(atl.Album) ? null : atl.Album,
-				currentLyrics,
-				extractedCover ?? track.CoverPath).ConfigureAwait(false);
+				metaUpdated && !IsMissingText(atl.Title) ? atl.Title : null,
+				metaUpdated && !IsMissingText(atl.Artist) ? atl.Artist : null,
+				metaUpdated && !IsMissingText(atl.Album) ? atl.Album : null,
+				lyricsUpdated ? currentLyrics : null,
+				extractedCover ?? (dbCoverUpdated ? track.CoverPath : null)).ConfigureAwait(false);
 		}
 
-		return new TrackRepairOutcome(metaUpdated, lyricsUpdated, coverUpdated, false);
+		return new TrackRepairOutcome(metaUpdated, lyricsUpdated, coverUpdated, failed);
 	}
 
 	private async Task<OnlineMatchResult?> QueryNeteaseAsync(string query, string title, string artist, bool needLyrics, CancellationToken ct)

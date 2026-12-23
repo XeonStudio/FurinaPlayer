@@ -62,7 +62,11 @@ public sealed class AudioSession : IDisposable
 
 	private long _sessionSwitchSeq;
 
+	private int _disposed;
+
 	private int _isSwitchingBackend;
+
+	private int _isOpeningTrack;
 
 	private int _positionTickActive;
 
@@ -186,21 +190,24 @@ public sealed class AudioSession : IDisposable
 			{
 				return _restorePosition;
 			}
+			if (Volatile.Read(ref _isSwitchingBackend) > 0 || Volatile.Read(ref _isOpeningTrack) > 0 || State == PlaybackState.Stopped)
+			{
+				return TimeSpan.Zero;
+			}
 			if (Interlocked.CompareExchange(ref _inPositionGetter, 1, 0) != 0)
 			{
 				return TimeSpan.FromTicks(Interlocked.Read(ref _cachedVlcPositionTicks));
 			}
-			if (_useVlc && Volatile.Read(ref _isSwitchingBackend) > 0)
-			{
-				Volatile.Write(ref _inPositionGetter, 0);
-				return TimeSpan.FromTicks(Interlocked.Read(ref _cachedVlcPositionTicks));
-			}
 			try
 			{
+				long seqBefore = Interlocked.Read(ref _sessionSwitchSeq);
 				TimeSpan rawPos = CurrentBackend.Position;
-				if (_useVlc)
+				if (seqBefore != Interlocked.Read(ref _sessionSwitchSeq) ||
+					Volatile.Read(ref _isSwitchingBackend) > 0 ||
+					Volatile.Read(ref _isOpeningTrack) > 0 ||
+					State == PlaybackState.Stopped)
 				{
-					Interlocked.Exchange(ref _cachedVlcPositionTicks, rawPos.Ticks);
+					return TimeSpan.Zero;
 				}
 				bool inSeekGrace = Environment.TickCount64 < Volatile.Read(ref _seekGraceUntilTicks);
 				TimeSpan seekTarget = TimeSpan.FromTicks(Volatile.Read(ref _seekTargetTicks));
@@ -388,6 +395,21 @@ public sealed class AudioSession : IDisposable
 		Trace("session created");
 	}
 
+	private void SafeChangeTimer(Timer? timer, int dueTime, int period)
+	{
+		if (timer == null || Volatile.Read(ref _disposed) != 0)
+		{
+			return;
+		}
+		try
+		{
+			timer.Change(dueTime, period);
+		}
+		catch (ObjectDisposedException)
+		{
+		}
+	}
+
 	private void Trace(string message)
 	{
 		try
@@ -512,13 +534,7 @@ public sealed class AudioSession : IDisposable
 			return;
 		}
 		_pendingDeviceHotSwitchActive = true;
-		try
-		{
-			_deviceHotSwitchTimer.Change(260, -1);
-		}
-		catch
-		{
-		}
+		SafeChangeTimer(_deviceHotSwitchTimer, 260, -1);
 	}
 
 	private void HandleSystemDeviceHotSwitch()
@@ -768,6 +784,8 @@ public sealed class AudioSession : IDisposable
 				if (_useVlc) _vlcBackend.Seek(resumePos);
 				else _naudioBackend.Seek(resumePos);
 			}
+			_clock.Rebase(resumePos);
+			Interlocked.Exchange(ref _cachedVlcPositionTicks, resumePos.Ticks);
 			if (shouldResume)
 			{
 				Play();
@@ -856,7 +874,11 @@ public sealed class AudioSession : IDisposable
 		Interlocked.Increment(ref _sessionSwitchSeq);
 		Interlocked.Exchange(ref _cachedVlcPositionTicks, 0);
 		Interlocked.Exchange(ref _cachedVlcDurationTicks, 0);
-		_positionTimer.Change(-1, -1);
+		_clock.Reset(TimeSpan.Zero);
+		_restorePosition = TimeSpan.Zero;
+		Volatile.Write(ref _seekTargetTicks, 0);
+		Volatile.Write(ref _seekGraceUntilTicks, 0);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		_activeTrackId = -1L;
 		Play(cancellationToken);
 	}
@@ -903,7 +925,7 @@ public sealed class AudioSession : IDisposable
 		}
 		Interlocked.Increment(ref _sessionSwitchSeq);
 		_restorePending = false;
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		StopBackendsForSwitch();
 		_restorePosition = position;
 		if (RequiresNaudioPath)
@@ -1037,7 +1059,7 @@ public sealed class AudioSession : IDisposable
 					}
 				}
 				SetState(PlaybackState.Playing);
-				_positionTimer.Change(0, 50);
+				SafeChangeTimer(_positionTimer, 0, 50);
 				_watchdog.Reset(Position);
 				Trace("Play: resumed from pause (" + (_useVlc ? "vlc" : "naudio") + ")");
 				return;
@@ -1123,9 +1145,11 @@ public sealed class AudioSession : IDisposable
 					}
 				}
 			}
+			_clock.Rebase(targetPos);
+			Interlocked.Exchange(ref _cachedVlcPositionTicks, targetPos.Ticks);
 			_activeTrackId = CurrentTrack.Id;
 			SetState(PlaybackState.Playing);
-			_positionTimer.Change(0, 50);
+			SafeChangeTimer(_positionTimer, 0, 50);
 			_watchdog.Reset(targetPos);
 			Trace("Play: resume restored session @" + targetPos);
 		}
@@ -1136,7 +1160,7 @@ public sealed class AudioSession : IDisposable
 		else if (!OpenCurrent(cancellationToken))
 		{
 			_activeTrackId = -1L;
-			_positionTimer.Change(-1, -1);
+			SafeChangeTimer(_positionTimer, -1, -1);
 			_restorePending = false;
 			SetState(PlaybackState.Stopped);
 			Trace("Play: open failed, stopped");
@@ -1145,12 +1169,16 @@ public sealed class AudioSession : IDisposable
 		{
 			StopBackendsForSwitch();
 			_activeTrackId = -1L;
-			_positionTimer.Change(-1, -1);
+			SafeChangeTimer(_positionTimer, -1, -1);
 			SetState(PlaybackState.Stopped);
 		}
 		else
 		{
 			_activeTrackId = CurrentTrack.Id;
+			_clock.Reset(TimeSpan.Zero);
+			Interlocked.Exchange(ref _cachedVlcPositionTicks, 0);
+			Volatile.Write(ref _seekTargetTicks, 0);
+			Volatile.Write(ref _seekGraceUntilTicks, 0);
 			if (_useVlc)
 			{
 				_vlcBackend.Speed = _speed;
@@ -1160,9 +1188,15 @@ public sealed class AudioSession : IDisposable
 			{
 				_naudioBackend.Play();
 			}
+			_clock.Reset(TimeSpan.Zero);
+			Interlocked.Exchange(ref _cachedVlcPositionTicks, 0);
 			SetState(PlaybackState.Playing);
-			_positionTimer.Change(0, 50);
-			_watchdog.Reset(Position);
+			SafeRaise(() =>
+			{
+				PositionChanged?.Invoke(TimeSpan.Zero);
+			}, "PositionChanged");
+			SafeChangeTimer(_positionTimer, 0, 50);
+			_watchdog.Reset(TimeSpan.Zero);
 			Trace("Play: playing (" + (_useVlc ? "vlc" : "naudio") + ")");
 		}
 	}
@@ -1171,7 +1205,7 @@ public sealed class AudioSession : IDisposable
 	{
 		_vlcEnd.Reset();
 		_watchdog.Reset(Position);
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		CurrentBackend.Pause();
 		SetState(PlaybackState.Paused);
 	}
@@ -1217,8 +1251,18 @@ public sealed class AudioSession : IDisposable
 		Interlocked.Increment(ref _isSwitchingBackend);
 		try
 		{
-			try { _naudioBackend.Stop(); } catch { }
-			try { _vlcBackend.Stop(); } catch { }
+			try
+			{
+				if (_naudioBackend is ISwitchStoppableBackend naudioStop) naudioStop.ForceStopAndClose();
+				else _naudioBackend.Stop();
+			}
+			catch { }
+			try
+			{
+				if (_vlcBackend is ISwitchStoppableBackend vlcStop) vlcStop.ForceStopAndClose();
+				else _vlcBackend.Stop();
+			}
+			catch { }
 		}
 		finally
 		{
@@ -1234,18 +1278,18 @@ public sealed class AudioSession : IDisposable
 		_runToken++;
 		_vlcEnd.Reset();
 		_watchdog.Reset(TimeSpan.Zero);
+		_clock.Reset(TimeSpan.Zero);
+		Interlocked.Exchange(ref _cachedVlcPositionTicks, 0);
+		Interlocked.Exchange(ref _cachedVlcDurationTicks, 0);
+		_restorePosition = TimeSpan.Zero;
+		Volatile.Write(ref _seekTargetTicks, 0);
+		Volatile.Write(ref _seekGraceUntilTicks, 0);
 		_restorePending = false;
 		_activeTrackId = -1L;
 		_renderRestartScheduled = false;
-		try
-		{
-			_renderRestartTimer.Change(-1, -1);
-		}
-		catch
-		{
-		}
+		SafeChangeTimer(_renderRestartTimer, -1, -1);
 		CancelRender();
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		// Always stop both backends cleanly so neither NAudio nor LibVLC lingers after switching
 		StopBackendsForSwitch();
 		_useVlc = _outputMode == OutputMode.SoftwareDecode && !RequiresNaudioPath;
@@ -1253,6 +1297,10 @@ public sealed class AudioSession : IDisposable
 		TryDelete(_renderedWavPath);
 		_renderedWavPath = null;
 		SetState(PlaybackState.Stopped);
+		SafeRaise(() =>
+		{
+			PositionChanged?.Invoke(TimeSpan.Zero);
+		}, "PositionChanged");
 	}
 
 	public bool Next() => Next(CancellationToken.None);
@@ -1264,7 +1312,7 @@ public sealed class AudioSession : IDisposable
 			return false;
 		}
 		Interlocked.Increment(ref _sessionSwitchSeq);
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		_index = Mode switch
 		{
 			PlaybackMode.Shuffle => (_queue.Count > 1) ? GetRandomIndexExcept(_index) : 0, 
@@ -1295,7 +1343,7 @@ public sealed class AudioSession : IDisposable
 			return true;
 		}
 		Interlocked.Increment(ref _sessionSwitchSeq);
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		_index = Mode switch
 		{
 			PlaybackMode.Shuffle => (_queue.Count > 1) ? GetRandomIndexExcept(_index) : 0, 
@@ -1358,8 +1406,7 @@ public sealed class AudioSession : IDisposable
 	{
 		try
 		{
-			int effectiveVol = _volume > 0 ? _volume : 80;
-			CurrentBackend.Volume = effectiveVol;
+			CurrentBackend.Volume = Math.Clamp(_volume, 0, 100);
 		}
 		catch
 		{
@@ -1395,14 +1442,7 @@ public sealed class AudioSession : IDisposable
 	{
 		_pendingEq = (double[])_eqGains.Clone();
 		_eqPending = true;
-		try
-		{
-			_eqApplyTimer.Change(150, -1);
-		}
-		catch
-		{
-			ApplyPendingEq();
-		}
+		SafeChangeTimer(_eqApplyTimer, 150, -1);
 	}
 
 	private void ApplyPendingEq()
@@ -1833,7 +1873,7 @@ public sealed class AudioSession : IDisposable
 		_runToken++;
 		try
 		{
-			_positionTimer.Change(-1, -1);
+			SafeChangeTimer(_positionTimer, -1, -1);
 			StopBackendsForSwitch();
 			TryDelete(_renderedWavPath);
 			_renderedWavPath = null;
@@ -1849,7 +1889,7 @@ public sealed class AudioSession : IDisposable
 				{
 					_naudioBackend.Play();
 					SetState(PlaybackState.Playing);
-					_positionTimer.Change(0, 50);
+					SafeChangeTimer(_positionTimer, 0, 50);
 				}
 				else if (wasPaused && !restorePending)
 				{
@@ -1891,14 +1931,7 @@ public sealed class AudioSession : IDisposable
 		}
 		Trace("schedule rendered restart: " + reason);
 		_renderRestartScheduled = true;
-		try
-		{
-			_renderRestartTimer.Change(600, -1);
-		}
-		catch
-		{
-			RestartRenderedPlaybackIfNeeded();
-		}
+		SafeChangeTimer(_renderRestartTimer, 600, -1);
 	}
 
 	private void RestartRenderedPlaybackIfNeeded()
@@ -1962,7 +1995,7 @@ public sealed class AudioSession : IDisposable
 			_runToken++;
 			try
 			{
-				_positionTimer.Change(-1, -1);
+				SafeChangeTimer(_positionTimer, -1, -1);
 				StopBackendsForSwitch();
 				TryDelete(_renderedWavPath);
 				_renderedWavPath = null;
@@ -2001,7 +2034,7 @@ public sealed class AudioSession : IDisposable
 					else if (wasPlaying)
 					{
 						SetState(PlaybackState.Playing);
-						_positionTimer.Change(0, 50);
+						SafeChangeTimer(_positionTimer, 0, 50);
 					}
 					else
 					{
@@ -2029,7 +2062,7 @@ public sealed class AudioSession : IDisposable
 			_runToken++;
 			try
 			{
-				_positionTimer.Change(-1, -1);
+				SafeChangeTimer(_positionTimer, -1, -1);
 				StopBackendsForSwitch();
 				TryDelete(_renderedWavPath);
 				_renderedWavPath = null;
@@ -2105,7 +2138,7 @@ public sealed class AudioSession : IDisposable
 					else if (wasPlaying)
 					{
 						SetState(PlaybackState.Playing);
-						_positionTimer.Change(0, 50);
+						SafeChangeTimer(_positionTimer, 0, 50);
 					}
 					else
 					{
@@ -2140,9 +2173,10 @@ public sealed class AudioSession : IDisposable
 		int gen = ++_runToken;
 		CancelRender();
 		CancellationTokenSource cts = new CancellationTokenSource();
+		CancellationToken renderToken = cts.Token;
 		_renderCts = cts;
 		_rendering = true;
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		SetState(PlaybackState.Loading);
 		SafeRaise(() =>
 		{
@@ -2158,7 +2192,7 @@ public sealed class AudioSession : IDisposable
 				RenderSettings currentRenderSettings = CurrentRenderSettings;
 				Progress<RenderProgress> progress = new Progress<RenderProgress>((RenderProgress p) =>
 				{
-					if (!cts.IsCancellationRequested)
+					if (!renderToken.IsCancellationRequested)
 					{
 						SafeRaise(() =>
 						{
@@ -2166,8 +2200,8 @@ public sealed class AudioSession : IDisposable
 						}, "RenderProgress");
 					}
 				});
-				await OfflineEffectRenderer.RenderFileToWavAsync(track.FilePath, wav, currentRenderSettings, progress, cts.Token);
-				if (cts.IsCancellationRequested || gen != _runToken)
+				await OfflineEffectRenderer.RenderFileToWavAsync(track.FilePath, wav, currentRenderSettings, progress, renderToken);
+				if (renderToken.IsCancellationRequested || gen != _runToken)
 				{
 					TryDelete(wav);
 				}
@@ -2201,7 +2235,7 @@ public sealed class AudioSession : IDisposable
 						{
 							_naudioBackend.Play();
 							SetState(PlaybackState.Playing);
-							_positionTimer.Change(0, 50);
+							SafeChangeTimer(_positionTimer, 0, 50);
 							_watchdog.Reset(_renderResumeAt);
 							Trace("Rendered playback started: " + wav);
 						}
@@ -2235,7 +2269,7 @@ public sealed class AudioSession : IDisposable
 						_activeTrackId = track.Id;
 						_naudioBackend.Play();
 						SetState(PlaybackState.Playing);
-						_positionTimer.Change(0, 50);
+						SafeChangeTimer(_positionTimer, 0, 50);
 					}
 					else
 					{
@@ -2248,10 +2282,10 @@ public sealed class AudioSession : IDisposable
 			}
 			finally
 			{
-				if (_renderCts == cts)
+				if (ReferenceEquals(Interlocked.CompareExchange(ref _renderCts, null, cts), cts))
 				{
-					_renderCts = null;
 					_rendering = false;
+					try { cts.Dispose(); } catch { }
 					SafeRaise(() =>
 					{
 						RenderingChanged?.Invoke(obj: false);
@@ -2269,14 +2303,24 @@ public sealed class AudioSession : IDisposable
 
 	private void CancelRender()
 	{
-		try
+		CancellationTokenSource? cts = Interlocked.Exchange(ref _renderCts, null);
+		if (cts != null)
 		{
-			_renderCts?.Cancel();
+			try
+			{
+				cts.Cancel();
+			}
+			catch
+			{
+			}
+			try
+			{
+				cts.Dispose();
+			}
+			catch
+			{
+			}
 		}
-		catch
-		{
-		}
-		_renderCts = null;
 		_rendering = false;
 	}
 
@@ -2319,115 +2363,134 @@ public sealed class AudioSession : IDisposable
 			return false;
 		}
 		_recoveryCount = 0;
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		Track track = CurrentTrack;
 		if (track == null)
 		{
 			return false;
 		}
-		StopBackendsForSwitch();
-		_vlcEnd.Reset();
-		_clock.Reset(TimeSpan.Zero);
-		if (RequiresNaudioPath)
-		{
-			_useVlc = false;
-			_vlcFallbackActive = false;
-		}
-		string filePath = _renderedWavPath ?? track.FilePath;
-		if (IsNetworkUrl(filePath))
-		{
-			// 杜绝送入解码器：拦截非音频流的纯网页 URL (如专辑/艺人/歌单)
-			if (StreamAudioCache.IsNonPlayableWebUrl(filePath))
-			{
-				Trace("OpenCurrent REJECTED non-playable web URL: " + filePath);
-				SafeRaise(() =>
-				{
-					PlaybackError?.Invoke(track, PlaybackErrorKind.Decode, Loc.F("无法作为单曲播放网页地址: {0}", filePath));
-				}, "PlaybackError");
-				return false;
-			}
-
-			try
-			{
-				if (StreamAudioCache.TryGetCachedFilePathIfReady(filePath, out string readyFile) && File.Exists(readyFile))
-				{
-					track.FilePath = readyFile;
-					filePath = readyFile;
-				}
-				else if (StreamAudioCache.TryGetOrDownloadCachedFile(filePath, out string cachedFile, 6000, cancellationToken) && File.Exists(cachedFile))
-				{
-					track.FilePath = cachedFile;
-					filePath = cachedFile;
-				}
-			}
-			catch (Exception ex)
-			{
-				Trace("OpenCurrent cache retrieval failed: " + ex.Message);
-			}
-
-			if (cancellationToken.IsCancellationRequested)
-			{
-				return false;
-			}
-		}
-
 		bool flag = false;
+		Interlocked.Increment(ref _isOpeningTrack);
 		try
 		{
-			flag = OpenWithNaudio(filePath, _renderedWavPath == null);
-		}
-		catch (Exception ex)
-		{
-			Trace("OpenWithNaudio threw exception: " + ex.Message);
-			flag = false;
-		}
-
-		if (cancellationToken.IsCancellationRequested)
-		{
 			StopBackendsForSwitch();
-			return false;
-		}
-
-		if (!flag && IsVlcAvailable)
-		{
-			// 严防死锁：若为网页链接或已确认不可播放的 URL，绝不回退至 VLC 尝试解码网页
-			if (IsNetworkUrl(filePath) && StreamAudioCache.IsNonPlayableWebUrl(filePath))
+			_vlcEnd.Reset();
+			_clock.Reset(TimeSpan.Zero);
+			Interlocked.Exchange(ref _cachedVlcPositionTicks, 0);
+			Volatile.Write(ref _seekTargetTicks, 0);
+			Volatile.Write(ref _seekGraceUntilTicks, 0);
+			if (RequiresNaudioPath)
 			{
-				Trace("Skipping VLC fallback for non-playable web URL: " + filePath);
+				_useVlc = false;
+				_vlcFallbackActive = false;
 			}
-			else
+			string filePath = _renderedWavPath ?? track.FilePath;
+			if (IsNetworkUrl(filePath))
 			{
+				// 杜绝送入解码器：拦截非音频流的纯网页 URL (如专辑/艺人/歌单)
+				if (StreamAudioCache.IsNonPlayableWebUrl(filePath))
+				{
+					Trace("OpenCurrent REJECTED non-playable web URL: " + filePath);
+					SafeRaise(() =>
+					{
+						PlaybackError?.Invoke(track, PlaybackErrorKind.Decode, Loc.F("无法作为单曲播放网页地址: {0}", filePath));
+					}, "PlaybackError");
+					return false;
+				}
+
 				try
 				{
-					Trace("NAudio failed to open file in OpenCurrent, falling back to VLC: " + filePath);
-					flag = _vlcBackend.Open(filePath, startPaused: false);
-					if (flag)
+					if (StreamAudioCache.TryGetCachedFilePathIfReady(filePath, out string readyFile) && File.Exists(readyFile))
 					{
-						_useVlc = true;
-						_vlcFallbackActive = true;
-						_vlcBackend.Speed = _speed;
-						_vlcBackend.Volume = _volume > 0 ? _volume : 80;
+						track.FilePath = readyFile;
+						filePath = readyFile;
 					}
-					else
+					else if (StreamAudioCache.TryGetOrDownloadCachedFile(filePath, out string cachedFile, 6000, cancellationToken) && File.Exists(cachedFile))
 					{
-						_vlcBackend.Stop();
+						track.FilePath = cachedFile;
+						filePath = cachedFile;
 					}
 				}
 				catch (Exception ex)
 				{
-					Trace("VLC Open threw exception: " + ex.Message);
-					flag = false;
+					Trace("OpenCurrent cache retrieval failed: " + ex.Message);
+				}
+
+				if (cancellationToken.IsCancellationRequested)
+				{
+					return false;
 				}
 			}
+
+			try
+			{
+				flag = OpenWithNaudio(filePath, _renderedWavPath == null);
+			}
+			catch (Exception ex)
+			{
+				Trace("OpenWithNaudio threw exception: " + ex.Message);
+				flag = false;
+			}
+
+			if (cancellationToken.IsCancellationRequested)
+			{
+				StopBackendsForSwitch();
+				return false;
+			}
+
+			if (!flag && IsVlcAvailable)
+			{
+				// 严防死锁：若为网页链接或已确认不可播放的 URL，绝不回退至 VLC 尝试解码网页
+				if (IsNetworkUrl(filePath) && StreamAudioCache.IsNonPlayableWebUrl(filePath))
+				{
+					Trace("Skipping VLC fallback for non-playable web URL: " + filePath);
+				}
+				else
+				{
+					try
+					{
+						Trace("NAudio failed to open file in OpenCurrent, falling back to VLC: " + filePath);
+						flag = _vlcBackend.Open(filePath, startPaused: false);
+						if (flag)
+						{
+							_useVlc = true;
+							_vlcFallbackActive = true;
+							_vlcBackend.Speed = _speed;
+							_vlcBackend.Volume = Math.Clamp(_volume, 0, 100);
+						}
+						else
+						{
+							_vlcBackend.Stop();
+						}
+					}
+					catch (Exception ex)
+					{
+						Trace("VLC Open threw exception: " + ex.Message);
+						flag = false;
+					}
+				}
+			}
+			if (cancellationToken.IsCancellationRequested)
+			{
+				StopBackendsForSwitch();
+				return false;
+			}
+			if (flag)
+			{
+				_clock.Reset(TimeSpan.Zero);
+				Interlocked.Exchange(ref _cachedVlcPositionTicks, 0);
+				Volatile.Write(ref _seekTargetTicks, 0);
+				Volatile.Write(ref _seekGraceUntilTicks, 0);
+				Interlocked.Increment(ref _sessionSwitchSeq);
+			}
+			if (flag && track.DurationMilliseconds <= 0 && CurrentBackend.Duration.TotalMilliseconds > 0)
+			{
+				track.DurationMilliseconds = (long)CurrentBackend.Duration.TotalMilliseconds;
+			}
 		}
-		if (cancellationToken.IsCancellationRequested)
+		finally
 		{
-			StopBackendsForSwitch();
-			return false;
-		}
-		if (flag && track.DurationMilliseconds <= 0 && CurrentBackend.Duration.TotalMilliseconds > 0)
-		{
-			track.DurationMilliseconds = (long)CurrentBackend.Duration.TotalMilliseconds;
+			Interlocked.Decrement(ref _isOpeningTrack);
 		}
 		SafeRaise(() =>
 		{
@@ -2569,16 +2632,27 @@ public sealed class AudioSession : IDisposable
 
 	private void OnVlcFailed()
 	{
+		long failedSeq = Interlocked.Read(ref _sessionSwitchSeq);
 		Trace("VLC error for: " + (CurrentTrack?.FilePath ?? "?"));
-		Track track = CurrentTrack;
-		if (track != null)
+		Track? track = CurrentTrack;
+		Task.Run(() =>
 		{
-			SafeRaise(() =>
+			if (Volatile.Read(ref _disposed) != 0 || failedSeq != Interlocked.Read(ref _sessionSwitchSeq))
 			{
-				PlaybackError?.Invoke(track, PlaybackErrorKind.Output, Loc.T("播放器输出声音失败：请检查音频输出设备，或到设置中切换输出模式后重试。"));
-			}, "PlaybackError");
-		}
-		Stop();
+				return;
+			}
+			if (track != null)
+			{
+				SafeRaise(() =>
+				{
+					PlaybackError?.Invoke(track, PlaybackErrorKind.Output, Loc.T("播放器输出声音失败：请检查音频输出设备，或到设置中切换输出模式后重试。"));
+				}, "PlaybackError");
+			}
+			if (Volatile.Read(ref _disposed) == 0 && failedSeq == Interlocked.Read(ref _sessionSwitchSeq))
+			{
+				Stop();
+			}
+		});
 	}
 
 	private void OnNaudioFailed()
@@ -2743,7 +2817,7 @@ public sealed class AudioSession : IDisposable
 		try
 		{
 			long tickSeq = Interlocked.Read(ref _sessionSwitchSeq);
-			if (Volatile.Read(ref _isSwitchingBackend) > 0)
+			if (Volatile.Read(ref _isSwitchingBackend) > 0 || Volatile.Read(ref _isOpeningTrack) > 0)
 			{
 				return;
 			}
@@ -2759,7 +2833,7 @@ public sealed class AudioSession : IDisposable
 				_vlcEnd.Reset();
 				return;
 			}
-			if (tickSeq != Interlocked.Read(ref _sessionSwitchSeq) || Volatile.Read(ref _isSwitchingBackend) > 0)
+			if (tickSeq != Interlocked.Read(ref _sessionSwitchSeq) || Volatile.Read(ref _isSwitchingBackend) > 0 || Volatile.Read(ref _isOpeningTrack) > 0)
 			{
 				return;
 			}
@@ -2839,7 +2913,7 @@ public sealed class AudioSession : IDisposable
 		Trace("watchdog recovery #" + _recoveryCount + " @" + pos.ToString() + " " + currentTrack.FilePath);
 		long recoverySeq = Interlocked.Read(ref _sessionSwitchSeq);
 		_runToken++;
-		_positionTimer.Change(-1, -1);
+		SafeChangeTimer(_positionTimer, -1, -1);
 		if (IsNetworkUrl(currentTrack.FilePath))
 		{
 			if (StreamAudioCache.IsNonPlayableWebUrl(currentTrack.FilePath))
@@ -2880,7 +2954,7 @@ public sealed class AudioSession : IDisposable
 			_naudioBackend.Play();
 			_activeTrackId = currentTrack.Id;
 			SetState(PlaybackState.Playing);
-			_positionTimer.Change(0, 50);
+			SafeChangeTimer(_positionTimer, 0, 50);
 			_watchdog.Reset(pos);
 			Trace("watchdog recovered via naudio @" + pos);
 			return;
@@ -2897,7 +2971,7 @@ public sealed class AudioSession : IDisposable
 					_vlcBackend.Play();
 					_activeTrackId = currentTrack.Id;
 					SetState(PlaybackState.Playing);
-					_positionTimer.Change(0, 50);
+					SafeChangeTimer(_positionTimer, 0, 50);
 					_watchdog.Reset(pos);
 					Trace("watchdog recovered via vlc @" + pos);
 					return;
@@ -2918,14 +2992,8 @@ public sealed class AudioSession : IDisposable
 		_restorePending = false;
 		_activeTrackId = -1L;
 		CancelRender();
-		_positionTimer.Change(-1, -1);
-		try
-		{
-			_renderRestartTimer.Change(-1, -1);
-		}
-		catch
-		{
-		}
+		SafeChangeTimer(_positionTimer, -1, -1);
+		SafeChangeTimer(_renderRestartTimer, -1, -1);
 		StopBackendsForSwitch();
 		_useVlc = _outputMode == OutputMode.SoftwareDecode && !RequiresNaudioPath;
 		_vlcFallbackActive = false;
@@ -2944,17 +3012,25 @@ public sealed class AudioSession : IDisposable
 
 	public void Dispose()
 	{
+		if (Interlocked.Exchange(ref _disposed, 1) != 0)
+		{
+			return;
+		}
 		_runToken++;
 		CancelRender();
-		TryDelete(_renderedWavPath);
-		_renderedWavPath = null;
 		_positionTimer.Dispose();
 		_eqApplyTimer.Dispose();
 		_renderRestartTimer.Dispose();
 		_deviceHotSwitchTimer.Dispose();
 		try { if (_deviceNotifyClient != null) _deviceEnumerator?.UnregisterEndpointNotificationCallback(_deviceNotifyClient); } catch { }
 		_deviceEnumerator?.Dispose();
+		try { _vlcBackend.Ended -= OnBackendEnded; } catch { }
+		try { _vlcBackend.Failed -= OnVlcFailed; } catch { }
+		try { _naudioBackend.Ended -= OnBackendEnded; } catch { }
+		try { _naudioBackend.Failed -= OnNaudioFailed; } catch { }
 		_naudioBackend.Dispose();
 		_vlcBackend.Dispose();
+		TryDelete(_renderedWavPath);
+		_renderedWavPath = null;
 	}
 }

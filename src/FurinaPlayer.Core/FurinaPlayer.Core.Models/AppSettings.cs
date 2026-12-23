@@ -354,4 +354,7 @@ public sealed class AppSettings
 
 	// 流媒体最近搜索记录（null 表示首次运行未初始化，空列表表示已被用户清空）
 	public List<string>? StreamingRecentSearches { get; set; }
+
+	// 用户导入的流媒体歌单快照（支持离线浏览与重新播放）
+	public List<ImportedStreamingPlaylist>? ImportedStreamingPlaylists { get; set; }
 }

@@ -10,12 +10,14 @@ public static class CrashReporter
 	[UnmanagedFunctionPointer(CallingConvention.Winapi)]
 	private delegate int UnhandledExceptionFilterDelegate(nint exceptionPointers);
 
+	[StructLayout(LayoutKind.Sequential, Pack = 4)]
 	private struct MiniDumpExceptionInformation
 	{
 		public uint ThreadId;
 
 		public nint ExceptionPointers;
 
+		[MarshalAs(UnmanagedType.Bool)]
 		public bool ClientPointers;
 	}
 
@@ -180,7 +182,7 @@ public static class CrashReporter
 						{
 							ThreadId = GetCurrentThreadId(),
 							ExceptionPointers = exceptionPointers,
-							ClientPointers = true
+							ClientPointers = false
 						};
 						flag = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), num3, 4133u, ref exceptionParam, IntPtr.Zero, IntPtr.Zero);
 						if (!flag)

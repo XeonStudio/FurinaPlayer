@@ -78,6 +78,10 @@ class Program
 		NewFeatureTests.TestLibrary10kScalePerformance(Assert);
 		NewFeatureTests.TestMultiVst3ChainAndStreamingSearchHistoryPersistence(Assert);
 		NewFeatureTests.TestFull8LanguageLocalizationCoverage(Assert);
+		NewFeatureTests.TestPlaybackClockRecoveryFromStaleHighPosition(Assert);
+		NewFeatureTests.TestAudioSessionStreamingSwitchResetsPosition(Assert);
+		NewFeatureTests.TestStreamingPlaylistUrlParsingAndImportFlow(Assert);
+		NewFeatureTests.TestSystematicAuditBugFixes(Assert);
 		OpraDeepVerification.Run();
 
 		Console.WriteLine("=================================================");

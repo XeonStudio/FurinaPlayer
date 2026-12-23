@@ -13,18 +13,20 @@ namespace FurinaPlayer.Audio.Decoders;
 public sealed class SafeAudioFileReader : WaveStream, ISampleProvider
 {
 	private readonly WaveStream _readerStream;
+	private readonly Stream? _ownedBaseStream;
 	private readonly SampleChannel _sampleChannel;
 	private readonly long _length;
 
 	public SafeAudioFileReader(string filePath)
 	{
 		WaveStream stream;
+		Stream? ownedBaseStream = null;
 		if (StreamAudioCache.IsNetworkUrl(filePath))
 		{
 			if (StreamAudioCache.TryGetOrDownloadCachedFile(filePath, out string cachedPath) && File.Exists(cachedPath))
 			{
 				filePath = cachedPath;
-				stream = OpenLocalWaveStream(filePath);
+				stream = OpenLocalWaveStream(filePath, out ownedBaseStream);
 			}
 			else
 			{
@@ -33,16 +35,18 @@ public sealed class SafeAudioFileReader : WaveStream, ISampleProvider
 		}
 		else
 		{
-			stream = OpenLocalWaveStream(filePath);
+			stream = OpenLocalWaveStream(filePath, out ownedBaseStream);
 		}
 
 		_readerStream = stream;
+		_ownedBaseStream = ownedBaseStream;
 		_sampleChannel = new SampleChannel(_readerStream, false);
 		_length = _readerStream.Length;
 	}
 
-	private static WaveStream OpenLocalWaveStream(string filePath)
+	private static WaveStream OpenLocalWaveStream(string filePath, out Stream? ownedBaseStream)
 	{
+		ownedBaseStream = null;
 		string ext = Path.GetExtension(filePath).ToLowerInvariant();
 		if (LibVlcPcmTranscoder.NeedsLibVlcFallbackExtension(ext)
 			&& LibVlcPcmTranscoder.TryDecodeToWav(filePath, out string predecodedWavPath))
@@ -62,7 +66,9 @@ public sealed class SafeAudioFileReader : WaveStream, ISampleProvider
 				try
 				{
 					sanitizingStream = new FlacSanitizingStream(filePath);
-					return new StreamMediaFoundationReader(sanitizingStream);
+					var mfReader = new StreamMediaFoundationReader(sanitizingStream);
+					ownedBaseStream = sanitizingStream;
+					return mfReader;
 				}
 				catch
 				{
@@ -148,6 +154,7 @@ public sealed class SafeAudioFileReader : WaveStream, ISampleProvider
 		if (disposing)
 		{
 			_readerStream?.Dispose();
+			_ownedBaseStream?.Dispose();
 		}
 		base.Dispose(disposing);
 	}

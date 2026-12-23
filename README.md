@@ -10,7 +10,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
-[![Version](https://img.shields.io/badge/Release-v1.36.01.0002.1215-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
+[![Version](https://img.shields.io/badge/Release-v1.37.04.0012.1223-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-22C55E?style=flat-square)](LICENSE)
 
 </div>
@@ -76,16 +76,28 @@ FurinaPlayer 内置两套独立的音频测量与可视化管线，既可在播�
 
 ---
 
-## 更新说明（v1.36.01.0002.1215 · 2026-12-15）
+## 更新说明（v1.37.04.0012.1223 · 2026-12-23）
 
-- 更新昔涟律动（`furina_pet_groove_v5.gif`）、哥伦比娅点击互动（`furina_pet_click_v3.gif`）与风堇三态（`v6`）透明底 GIF 素材（360x320、16 帧、200 ms/帧）。
-- 更新设置页「关于」版本信息，并为项目仓库补全 8 种语言的项目介绍文档与音频算法实机截图。
+新增功能：
+- 流媒体自建歌单与链接读取：流媒体页面左侧「流媒体平台」下方新增歌单工具区，支持按账号凭据拉取自建歌单，也可直接粘贴网易云、QQ 音乐或 Spotify 的歌单链接（含短链与分享文案）。读取后可整单设为播放队列、导入本地离线浏览（同步在「音乐收藏」页展示），或在歌单内仅播放单曲。
+- PowerPoint 歌词预设扩展：重做多款内置歌词样式并接入 CatBot:3、Spectrum Tide 和 Terminal Code 三套预设，优化 CatBot:3 频谱渲染帧率，修正全屏放映与编辑浏览模式下的四周留白，并将导入界面内的旧品牌文案统一替换为 FurinaPlayer。
+- 彩色单线矢量图标重绘：主导航侧栏、设置页分类侧栏、首页统计卡片、收藏页头卡以及音频编辑器工具栏和预览条统一改用彩色单线矢量描边图标。
+- 单实例运行限制：通过命名互斥体禁止多开；再次启动时会自动恢复并置顶已有窗口。
+
+问题修复：
+- 修复流媒体切歌后音频正常播放，但进度条和歌词卡在上一首结束时间无法恢复的问题（`PlaybackClock` 增加线程同步与连续回退自动重基准，`AudioSession` 与解码后端在停止及切歌缓冲期间不再泄露旧时间戳）。
+- 修复网易云旧搜索接口触发 `-462` 风控后搜索只返回 1 条占位结果以及在线歌词检索失效的问题，改为调用 `/api/v1/search/get` 并补充 `lrclib.net/api/search` 兜底；同时修复 `LyricsPanel` 重复订阅和挂载后高亮未同步。
+- 修复静音（`Volume = 0`）被强制重置为 80% 的问题；消除 `PreviewPlayer` 和 `AudioSession.OnVlcFailed` 的线程死锁风险。
+- 修复 `DspSampleProvider` 重复叠加 10 段均衡、`Equalizer` 声道串扰、De-Esser 带通滤波器延迟状态错误、参量 EQ 更新硬编码 48 kHz 以及 EQ/卷积并发替换时的音频线程越界风险。
+- 修复 `FlacSanitizingStream` 剥离尾部大封面后缺少结束位及句柄泄漏、`FormatConverterService` 转码路径反斜杠未转义、`HearingTestService` 异常泄漏以及 VST3 参数队列与 `GCHandle` 泄漏。
+- 修复 `LibraryService` 并发读写 `DbContext` 冲突、`MetadataService` 封面缓存并发写入冲突、QMC 解码整数溢出、旧版 NCM 封面偏移回退及 `AudioFormatDetector` 误判 Opus/M4A 的问题。
+- 修复设置备份导入后反被恢复为默认值、打开设置页覆盖液态玻璃/亚克力模式、收藏与专辑页播放全部/随机播放覆盖自定义队列、多目录扫描漏扫、切换语言后设置页事件解绑与侧边栏图标丢失、动态 GIF 壁纸残影以及 `FurinaPetWindow` SkiaSharp 资源泄漏等问题。
 
 ---
 
 ## 下载与构建
 
-1. 从 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下载 `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip`。
+1. 从 [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) 下载 `FurinaPlayer-v1.37.04.0012.1223-win-x64.zip`。
 2. 解压后直接运行 `FurinaPlayer.exe`（已打包自包含 .NET 8 运行时与 LibVLC 依赖）。
 3. 系统要求：Windows 10 1809（Build 17763）或 Windows 11，64 位（x64）。
 
@@ -93,7 +105,7 @@ FurinaPlayer 内置两套独立的音频测量与可视化管线，既可在播�
 # 编译 Release x64 主程序
 dotnet build src\FurinaPlayer\FurinaPlayer.csproj -c Release -p:Platform=x64
 
-# 运行 DSP 与核心功能单元测试（270 项）
+# 运行 DSP 与核心功能单元测试（303 项）
 dotnet run --project src\FurinaPlayerDspTests\FurinaPlayerDspTests.csproj -c Release
 ```
 
@@ -103,7 +115,7 @@ dotnet run --project src\FurinaPlayerDspTests\FurinaPlayerDspTests.csproj -c Rel
 - `src/FurinaPlayer.UI`：界面页面（首页、曲库、正在播放、音频编辑、DSP 机架、工具箱、设置）与 ViewModel
 - `src/FurinaPlayer.Core`：曲库管理、元数据/封面/歌词服务、8 语言本地化词库与设置持久化
 - `src/FurinaPlayer.Audio`：NAudio / LibVLC 音频引擎、Insight Pro 分析器、VST3 多实例宿主及 14 级 DSP 处理器
-- `src/FurinaPlayerDspTests`：DSP 与核心功能自动化测试套件（270 / 270 通过）
+- `src/FurinaPlayerDspTests`：DSP 与核心功能自动化测试套件（303 / 303 通过）
 
 ## 开源组件与接口致谢
 

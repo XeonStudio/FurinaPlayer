@@ -1007,6 +1007,202 @@ public class DspViewModel : ObservableObject
 		StatusText = Loc.T("已重置全部 DSP 效果");
 	}
 
+	public void ReloadFromSettings()
+	{
+		AppSettings appSettings = _settingsService.Load();
+		eqGains = (double[])(appSettings.EqGains ?? new double[10]).Clone();
+		reverbEnabled = appSettings.ReverbEnabled;
+		reverbMix = appSettings.ReverbMix;
+		reverbPreset = string.IsNullOrEmpty(appSettings.ReverbPreset) ? "大厅" : appSettings.ReverbPreset;
+		spatialWidth = appSettings.SpatialWidth;
+		spatialModulation = appSettings.SpatialModulation;
+		spatialPredelayMs = appSettings.SpatialPredelayMs;
+		speed = appSettings.PlaybackSpeed > 0.0 ? appSettings.PlaybackSpeed : 1.0;
+		timbreBass = appSettings.TimbreBass;
+		timbreMidrange = appSettings.TimbreMidrange;
+		timbreTreble = appSettings.TimbreTreble;
+		timbreThickness = appSettings.TimbreThickness;
+		timbreClarity = appSettings.TimbreClarity;
+		timbreSoundstage = appSettings.TimbreSoundstage;
+		EqPresetName = eqGains.All(g => g == 0.0) ? Loc.T("平坦") : Loc.T("自定义");
+
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.EqGains);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.ReverbEnabled);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.ReverbMix);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.ReverbPreset);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.SpatialWidth);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.SpatialModulation);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.SpatialPredelayMs);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.Speed);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.TimbreBass);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.TimbreMidrange);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.TimbreTreble);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.TimbreThickness);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.TimbreClarity);
+		OnPropertyChanged(__KnownINotifyPropertyChangedArgs.TimbreSoundstage);
+
+		_engine.Speed = speed;
+		_engine.SetEqGains(eqGains);
+		_engine.SetSpatialAudio(reverbEnabled, reverbMix, reverbPreset, spatialWidth, spatialModulation, spatialPredelayMs);
+		_engine.SetTimbre(new TimbreSettings
+		{
+			Bass = timbreBass,
+			Midrange = timbreMidrange,
+			Treble = timbreTreble,
+			Thickness = timbreThickness,
+			Clarity = timbreClarity,
+			Soundstage = timbreSoundstage
+		});
+		EqGainsChanged?.Invoke(eqGains);
+
+		Vst3Folders = new ObservableCollection<string>(
+			appSettings.Vst3ScanFolders != null && appSettings.Vst3ScanFolders.Count > 0
+				? appSettings.Vst3ScanFolders
+				: Vst3Manager.DefaultScanFolders.ToList());
+		List<Vst3PluginState> mergedPlugins = Vst3Manager.Merge(
+			appSettings.Vst3Plugins ?? new List<Vst3PluginState>(),
+			Enumerable.Empty<string>());
+		Vst3Plugins = new ObservableCollection<Vst3PluginState>(mergedPlugins);
+		_lastSavedVst3Signature = Vst3SyncHub.BuildFullSignature(Vst3Plugins);
+		ApplyVst3ToEngine();
+		Vst3SyncHub.Publish(this, Vst3Plugins);
+
+		FurinaPlayerHeadroomEnabled = appSettings.FurinaPlayerHeadroomEnabled;
+		FurinaPlayerHeadroomDb = appSettings.FurinaPlayerHeadroomDb;
+		FurinaPlayerDynamicLoudnessCompensation = appSettings.FurinaPlayerDynamicLoudnessCompensation;
+		FurinaPlayerCompressorEnabled = appSettings.FurinaPlayerCompressorEnabled;
+		FurinaPlayerCompressorThresholdDb = appSettings.FurinaPlayerCompressorThresholdDb;
+		FurinaPlayerCompressorRatio = appSettings.FurinaPlayerCompressorRatio;
+		FurinaPlayerCompressorAttackMs = appSettings.FurinaPlayerCompressorAttackMs;
+		FurinaPlayerCompressorReleaseMs = appSettings.FurinaPlayerCompressorReleaseMs;
+		FurinaPlayerCompressorKneeDb = appSettings.FurinaPlayerCompressorKneeDb;
+		FurinaPlayerCompressorMakeupDb = appSettings.FurinaPlayerCompressorMakeupDb;
+		FurinaPlayerCompressorMix = appSettings.FurinaPlayerCompressorMix;
+		FurinaPlayerCompressorDetectorMode = appSettings.FurinaPlayerCompressorDetectorMode ?? "Peak";
+		FurinaPlayerCompressorSidechainHighpassEnabled = appSettings.FurinaPlayerCompressorSidechainHighpassEnabled;
+		FurinaPlayerCompressorSidechainHighpassHz = appSettings.FurinaPlayerCompressorSidechainHighpassHz;
+		FurinaPlayerCompressorAutoRelease = appSettings.FurinaPlayerCompressorAutoRelease;
+		FurinaPlayerCompressorRangeDb = appSettings.FurinaPlayerCompressorRangeDb;
+		FurinaPlayerCompressorStereoLink = appSettings.FurinaPlayerCompressorStereoLink;
+		FurinaMultibandEnabled = appSettings.FurinaMultibandEnabled;
+		FurinaMultibandLowCrossoverHz = appSettings.FurinaMultibandLowCrossoverHz;
+		FurinaMultibandHighCrossoverHz = appSettings.FurinaMultibandHighCrossoverHz;
+		FurinaMultibandMix = appSettings.FurinaMultibandMix;
+		FurinaMultibandStereoLink = appSettings.FurinaMultibandStereoLink;
+		FurinaMultibandLowEnabled = appSettings.FurinaMultibandLowEnabled;
+		FurinaMultibandLowThresholdDb = appSettings.FurinaMultibandLowThresholdDb;
+		FurinaMultibandLowRatio = appSettings.FurinaMultibandLowRatio;
+		FurinaMultibandLowAttackMs = appSettings.FurinaMultibandLowAttackMs;
+		FurinaMultibandLowReleaseMs = appSettings.FurinaMultibandLowReleaseMs;
+		FurinaMultibandLowKneeDb = appSettings.FurinaMultibandLowKneeDb;
+		FurinaMultibandLowMakeupDb = appSettings.FurinaMultibandLowMakeupDb;
+		FurinaMultibandMidEnabled = appSettings.FurinaMultibandMidEnabled;
+		FurinaMultibandMidThresholdDb = appSettings.FurinaMultibandMidThresholdDb;
+		FurinaMultibandMidRatio = appSettings.FurinaMultibandMidRatio;
+		FurinaMultibandMidAttackMs = appSettings.FurinaMultibandMidAttackMs;
+		FurinaMultibandMidReleaseMs = appSettings.FurinaMultibandMidReleaseMs;
+		FurinaMultibandMidKneeDb = appSettings.FurinaMultibandMidKneeDb;
+		FurinaMultibandMidMakeupDb = appSettings.FurinaMultibandMidMakeupDb;
+		FurinaMultibandHighEnabled = appSettings.FurinaMultibandHighEnabled;
+		FurinaMultibandHighThresholdDb = appSettings.FurinaMultibandHighThresholdDb;
+		FurinaMultibandHighRatio = appSettings.FurinaMultibandHighRatio;
+		FurinaMultibandHighAttackMs = appSettings.FurinaMultibandHighAttackMs;
+		FurinaMultibandHighReleaseMs = appSettings.FurinaMultibandHighReleaseMs;
+		FurinaMultibandHighKneeDb = appSettings.FurinaMultibandHighKneeDb;
+		FurinaMultibandHighMakeupDb = appSettings.FurinaMultibandHighMakeupDb;
+		FurinaPlayerCrossfeedEnabled = appSettings.FurinaPlayerCrossfeedEnabled;
+		FurinaPlayerCrossfeedAmount = appSettings.FurinaPlayerCrossfeedAmount;
+		FurinaPlayerCrossfeedCutoffHz = appSettings.FurinaPlayerCrossfeedCutoffHz;
+		FurinaPlayerStereoFieldEnabled = appSettings.FurinaPlayerStereoFieldEnabled;
+		FurinaPlayerStereoWidth = appSettings.FurinaPlayerStereoWidth;
+		FurinaPlayerStereoCenterGainDb = appSettings.FurinaPlayerStereoCenterGainDb;
+		FurinaPlayerStereoSideGainDb = appSettings.FurinaPlayerStereoSideGainDb;
+		FurinaPlayerChannelMatrixPreset = appSettings.FurinaPlayerChannelMatrixPreset;
+		FurinaReplayGainEnabled = appSettings.FurinaReplayGainEnabled;
+		FurinaReplayGainTargetLufs = appSettings.FurinaReplayGainTargetLufs;
+		FurinaReplayGainMode = appSettings.FurinaReplayGainMode;
+		FurinaReplayGainPreampDb = appSettings.FurinaReplayGainPreampDb;
+		FurinaReplayGainUnknownDb = appSettings.FurinaReplayGainUnknownDb;
+		FurinaReplayGainPreventClipping = appSettings.FurinaReplayGainPreventClipping;
+		FurinaReplayGainTruePeak = appSettings.FurinaReplayGainTruePeak;
+		FurinaReplayGainAnalyzeOnScan = appSettings.FurinaReplayGainAnalyzeOnScan;
+		FurinaPlayerConvolutionEnabled = appSettings.FurinaPlayerConvolutionEnabled;
+		FurinaPlayerConvolutionFilePath = appSettings.FurinaPlayerConvolutionFilePath;
+		FurinaPlayerConvolutionTrimDb = appSettings.FurinaPlayerConvolutionTrimDb;
+		FurinaPlayerResamplerEnabled = appSettings.FurinaPlayerResamplerEnabled;
+		FurinaPlayerResamplerTargetRate = appSettings.FurinaPlayerResamplerTargetRate;
+		FurinaSrcMode = appSettings.FurinaSrcMode ?? "off";
+		FurinaSrcQuality = appSettings.FurinaSrcQuality ?? "transparent";
+		FurinaSrcFilter1x = appSettings.FurinaSrcFilter1x ?? "furina-gauss-long";
+		FurinaSrcFilterNx = appSettings.FurinaSrcFilterNx ?? "furina-hb";
+		FurinaSrcCompute = appSettings.FurinaSrcCompute ?? "simd";
+		FurinaSrcDither = appSettings.FurinaSrcDither ?? "off";
+		FurinaSrcAdvanced = appSettings.FurinaSrcAdvanced;
+		FurinaSrcAbBenchmark = appSettings.FurinaSrcAbBenchmark;
+		FurinaPlayerSdmEnabled = appSettings.FurinaPlayerSdmEnabled;
+		FurinaPlayerSdmOrder = appSettings.FurinaPlayerSdmOrder;
+		FurinaPlayerSdmRate = appSettings.FurinaPlayerSdmRate;
+		FurinaChannelToolEnabled = appSettings.FurinaChannelToolEnabled;
+		FurinaChannelBalance = appSettings.FurinaChannelBalance;
+		FurinaChannelLeftGainDb = appSettings.FurinaChannelLeftGainDb;
+		FurinaChannelRightGainDb = appSettings.FurinaChannelRightGainDb;
+		FurinaChannelTrimStepDb = appSettings.FurinaChannelTrimStepDb > 0 ? appSettings.FurinaChannelTrimStepDb : 0.25;
+		FurinaChannelConstantPower = appSettings.FurinaChannelConstantPower;
+		FurinaChannelLeftDelayMs = appSettings.FurinaChannelLeftDelayMs;
+		FurinaChannelRightDelayMs = appSettings.FurinaChannelRightDelayMs;
+		FurinaChannelLowLeftGainDb = appSettings.FurinaChannelLowLeftGainDb;
+		FurinaChannelLowRightGainDb = appSettings.FurinaChannelLowRightGainDb;
+		FurinaChannelMidLeftGainDb = appSettings.FurinaChannelMidLeftGainDb;
+		FurinaChannelMidRightGainDb = appSettings.FurinaChannelMidRightGainDb;
+		FurinaChannelHighLeftGainDb = appSettings.FurinaChannelHighLeftGainDb;
+		FurinaChannelHighRightGainDb = appSettings.FurinaChannelHighRightGainDb;
+		FurinaChannelMonoMode = appSettings.FurinaChannelMonoMode ?? "off";
+		FurinaChannelSwapLeftRight = appSettings.FurinaChannelSwapLeftRight;
+		FurinaChannelInvertLeft = appSettings.FurinaChannelInvertLeft;
+		FurinaChannelInvertRight = appSettings.FurinaChannelInvertRight;
+		FurinaChannelProMode = appSettings.FurinaChannelProMode ?? "simple";
+		LoadChannelPresets(appSettings.FurinaChannelPresetsJson);
+
+		// Push imported DSP state to audio engine without overwriting settings file
+		_engine.SetFurinaPlayerHeadroom(FurinaPlayerHeadroomEnabled, FurinaPlayerHeadroomDb);
+		var compDetMode = string.Equals(FurinaPlayerCompressorDetectorMode, "RMS", StringComparison.OrdinalIgnoreCase)
+			? CompressorDetectorMode.Rms : CompressorDetectorMode.Peak;
+		_engine.SetCompressor(
+			FurinaPlayerCompressorEnabled,
+			(float)FurinaPlayerCompressorThresholdDb,
+			(float)FurinaPlayerCompressorRatio,
+			(float)FurinaPlayerCompressorAttackMs,
+			(float)FurinaPlayerCompressorReleaseMs,
+			(float)FurinaPlayerCompressorKneeDb,
+			(float)FurinaPlayerCompressorMakeupDb,
+			(float)FurinaPlayerCompressorMix,
+			compDetMode,
+			FurinaPlayerCompressorSidechainHighpassEnabled,
+			(float)FurinaPlayerCompressorSidechainHighpassHz,
+			FurinaPlayerCompressorAutoRelease,
+			(float)FurinaPlayerCompressorRangeDb,
+			(float)FurinaPlayerCompressorStereoLink);
+		_engine.SetFurinaMultiband(FurinaMultibandEnabled, (float)FurinaMultibandLowCrossoverHz, (float)FurinaMultibandHighCrossoverHz, (float)FurinaMultibandMix, (float)FurinaMultibandStereoLink);
+		_engine.SetFurinaMultibandBand(0, FurinaMultibandLowEnabled, (float)FurinaMultibandLowThresholdDb, (float)FurinaMultibandLowRatio, (float)FurinaMultibandLowAttackMs, (float)FurinaMultibandLowReleaseMs, (float)FurinaMultibandLowKneeDb, (float)FurinaMultibandLowMakeupDb);
+		_engine.SetFurinaMultibandBand(1, FurinaMultibandMidEnabled, (float)FurinaMultibandMidThresholdDb, (float)FurinaMultibandMidRatio, (float)FurinaMultibandMidAttackMs, (float)FurinaMultibandMidReleaseMs, (float)FurinaMultibandMidKneeDb, (float)FurinaMultibandMidMakeupDb);
+		_engine.SetFurinaMultibandBand(2, FurinaMultibandHighEnabled, (float)FurinaMultibandHighThresholdDb, (float)FurinaMultibandHighRatio, (float)FurinaMultibandHighAttackMs, (float)FurinaMultibandHighReleaseMs, (float)FurinaMultibandHighKneeDb, (float)FurinaMultibandHighMakeupDb);
+		_engine.SetFurinaPlayerCrossfeed(FurinaPlayerCrossfeedEnabled, (float)FurinaPlayerCrossfeedAmount, (float)FurinaPlayerCrossfeedCutoffHz);
+		_engine.SetFurinaPlayerStereoField(FurinaPlayerStereoFieldEnabled, (float)FurinaPlayerStereoWidth, (float)FurinaPlayerStereoCenterGainDb, (float)FurinaPlayerStereoSideGainDb);
+		_engine.SetFurinaPlayerChannelMatrix((FurinaPlayer.Audio.Dsp.ChannelMatrixPreset)FurinaPlayerChannelMatrixPreset);
+		_engine.SetFurinaPlayerReplayGain((FurinaPlayer.Audio.Dsp.ReplayGainMode)FurinaPlayerReplayGainMode, (float)FurinaPlayerReplayGainPreampDb, FurinaPlayerReplayGainPreventClipping);
+		if (FurinaPlayerConvolutionEnabled && !string.IsNullOrEmpty(FurinaPlayerConvolutionFilePath))
+		{
+			_engine.LoadFurinaPlayerConvolution(FurinaPlayerConvolutionFilePath, (float)FurinaPlayerConvolutionTrimDb);
+		}
+		else
+		{
+			_engine.ClearFurinaPlayerConvolution();
+		}
+		ApplyChannelToolSettings(save: false);
+		ApplySrcSettings(reopenIfRateChanged: false);
+		StatusText = Loc.T("已从备份导入 DSP 设置");
+	}
+
 	public void ReloadDefaults()
 	{
 		EqGains = new double[10];

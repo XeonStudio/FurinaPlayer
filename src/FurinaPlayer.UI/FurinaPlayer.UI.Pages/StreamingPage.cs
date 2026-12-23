@@ -78,17 +78,30 @@ public sealed partial class StreamingPage : Page
 	private ComboBox? _qualityCombo;
 	private bool _refreshResultsQueued;
 	private Border? _albumDetailHeaderCard;
+	private Border? _playlistToolbarCard;
+	private TextBox? _playlistUrlTextBox;
+	private Button? _playlistLoadUrlBtn;
+	private Button? _playlistScopeCreatedBtn;
+	private Button? _playlistScopeAllBtn;
+	private Button? _playlistScopeImportedBtn;
+	private Button? _playlistRefreshBtn;
 	private Grid? _tableHeaderGrid;
 	private StreamingViewModel? _boundViewModel;
+	private bool _isDialogShowing;
 
 	public StreamingPage()
 	{
 		BuildLayout();
 		Loaded += (s, e) =>
 		{
+			if (ViewModel != null && _boundViewModel == null)
+			{
+				BindViewModel();
+			}
 			ApplyStreamingLiquidGlass();
 			FurinaPlayer.UI.Helpers.UiLocalizer.LocalizeTree(this);
 		};
+		Unloaded += (s, e) => UnbindViewModel();
 		ActualThemeChanged += (s, e) => ApplyStreamingLiquidGlass();
 		SizeChanged += (s, e) => SyncMainAreaWidth();
 	}
@@ -314,6 +327,7 @@ public sealed partial class StreamingPage : Page
 		{
 			_statusNoticeTb.Foreground = mutedBrush;
 		}
+		RefreshPlaylistToolbarUi();
 		foreach (var cell in _tableHeaderCells)
 		{
 			cell.Foreground = subHeaderBrush;
@@ -436,6 +450,19 @@ public sealed partial class StreamingPage : Page
 		// 1.3 平台列表面板
 		_platformListPanel = new StackPanel { Spacing = 2 };
 		sidebarStack.Children.Add(_platformListPanel);
+
+		// 1.3.5 流媒体自建歌单与 URL 导入区域（位于流媒体平台选择侧边栏下）
+		_playlistToolbarCard = new Border
+		{
+			Visibility = Visibility.Visible,
+			CornerRadius = new CornerRadius(10),
+			Padding = new Thickness(10, 10, 10, 10),
+			Margin = new Thickness(0, 4, 0, 2),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			MinWidth = 0
+		};
+		BuildPlaylistToolbarContent();
+		sidebarStack.Children.Add(_playlistToolbarCard);
 
 		// 1.4 分割线
 		_sidebarDivider = new Border
@@ -740,7 +767,7 @@ public sealed partial class StreamingPage : Page
 		}
 	}
 
-	private static void ApplyResultTableColumns(Grid grid)
+	private static void ApplyResultTableColumns(Grid grid, bool wideActions = false)
 	{
 		grid.ColumnSpacing = 6;
 		grid.ColumnDefinitions.Clear();
@@ -748,7 +775,208 @@ public sealed partial class StreamingPage : Page
 		grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.8, GridUnitType.Star) }); // 歌曲 / 专辑 / 艺人 / 歌单
 		grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.85, GridUnitType.Star), MaxWidth = 190 }); // 来源 / 音质
 		grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(42) }); // 时长
-		grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) }); // 操作
+		grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(wideActions ? 152 : 96) }); // 操作
+	}
+
+	private void BuildPlaylistToolbarContent()
+	{
+		if (_playlistToolbarCard == null) return;
+
+		var root = new StackPanel { Spacing = 8 };
+
+		// 标题
+		root.Children.Add(new TextBlock
+		{
+			Text = Loc.T("流媒体自建歌单"),
+			FontSize = 11,
+			FontWeight = FontWeights.Bold,
+			Foreground = StreamingTextSubHeaderBrush
+		});
+
+		// URL 输入框 + 读取歌单按钮（适配 240px 侧边栏紧凑布局）
+		var urlRow = new Grid { ColumnSpacing = 6 };
+		urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+		urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+		_playlistUrlTextBox = new TextBox
+		{
+			PlaceholderText = Loc.T("粘贴歌单链接 (URL)..."),
+			FontSize = 11.5,
+			CornerRadius = new CornerRadius(6),
+			MinWidth = 0,
+			Padding = new Thickness(8, 5, 8, 5),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		_playlistUrlTextBox.KeyDown += async (s, e) =>
+		{
+			if (e.Key == Windows.System.VirtualKey.Enter)
+			{
+				await TriggerLoadPlaylistFromUrlAsync();
+			}
+		};
+		Grid.SetColumn(_playlistUrlTextBox, 0);
+		urlRow.Children.Add(_playlistUrlTextBox);
+
+		_playlistLoadUrlBtn = new Button
+		{
+			Content = Loc.T("读取"),
+			FontSize = 11.5,
+			FontWeight = FontWeights.SemiBold,
+			Padding = new Thickness(10, 5, 10, 5),
+			CornerRadius = new CornerRadius(6),
+			Background = new SolidColorBrush(Color.FromArgb(255, 99, 102, 241)),
+			Foreground = new SolidColorBrush(Colors.White),
+			BorderThickness = new Thickness(0)
+		};
+		ToolTipService.SetToolTip(_playlistLoadUrlBtn, Loc.T("读取歌单"));
+		_playlistLoadUrlBtn.Click += async (s, e) => await TriggerLoadPlaylistFromUrlAsync();
+		Grid.SetColumn(_playlistLoadUrlBtn, 1);
+		urlRow.Children.Add(_playlistLoadUrlBtn);
+
+		root.Children.Add(urlRow);
+
+		// 歌单范围筛选按钮（纵向堆叠适配侧栏）
+		var pillsPanel = new StackPanel { Spacing = 5, HorizontalAlignment = HorizontalAlignment.Stretch };
+
+		_playlistScopeCreatedBtn = CreatePlaylistScopePill("created", Loc.T("我的自建歌单"));
+		_playlistScopeAllBtn = CreatePlaylistScopePill("all", Loc.T("账号全部歌单"));
+		_playlistScopeImportedBtn = CreatePlaylistScopePill("imported", Loc.F("已导入歌单 ({0})", 0));
+		pillsPanel.Children.Add(_playlistScopeCreatedBtn);
+		pillsPanel.Children.Add(_playlistScopeAllBtn);
+		pillsPanel.Children.Add(_playlistScopeImportedBtn);
+
+		root.Children.Add(pillsPanel);
+
+		_playlistRefreshBtn = new Button
+		{
+			Padding = new Thickness(10, 5, 10, 5),
+			CornerRadius = new CornerRadius(8),
+			FontSize = 11.5,
+			BorderThickness = new Thickness(0),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			HorizontalContentAlignment = HorizontalAlignment.Center
+		};
+		var refreshSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+		refreshSp.Children.Add(new FontIcon { Glyph = "\uE72C", FontSize = 11 });
+		refreshSp.Children.Add(new TextBlock { Text = Loc.T("刷新自建歌单"), FontSize = 11.5 });
+		_playlistRefreshBtn.Content = refreshSp;
+		_playlistRefreshBtn.Click += async (s, e) =>
+		{
+			if (ViewModel == null) return;
+			ViewModel.PlaylistScopeMode = "created";
+			if (ViewModel.SelectedTab != "歌单")
+			{
+				ViewModel.SelectedTab = "歌单";
+				UpdateTabHighlights("歌单");
+				if (_tableTitleHeaderTb != null) _tableTitleHeaderTb.Text = Loc.T("歌单");
+			}
+			RefreshPlaylistToolbarUi();
+			await ViewModel.LoadUserPlaylistsAsync(createdOnlyOverride: true);
+		};
+		root.Children.Add(_playlistRefreshBtn);
+
+		_playlistToolbarCard.Child = root;
+		RefreshPlaylistToolbarUi();
+	}
+
+	private Button CreatePlaylistScopePill(string mode, string text)
+	{
+		var btn = new Button
+		{
+			Content = text,
+			Tag = mode,
+			FontSize = 11.5,
+			Padding = new Thickness(10, 5, 10, 5),
+			CornerRadius = new CornerRadius(8),
+			BorderThickness = new Thickness(1),
+			HorizontalAlignment = HorizontalAlignment.Stretch,
+			HorizontalContentAlignment = HorizontalAlignment.Left
+		};
+		btn.Click += async (s, e) =>
+		{
+			if (ViewModel == null) return;
+			ViewModel.PlaylistScopeMode = mode;
+			if (ViewModel.SelectedTab != "歌单")
+			{
+				ViewModel.SelectedTab = "歌单";
+				UpdateTabHighlights("歌单");
+				if (_tableTitleHeaderTb != null) _tableTitleHeaderTb.Text = Loc.T("歌单");
+			}
+			RefreshPlaylistToolbarUi();
+			await ViewModel.LoadUserPlaylistsAsync();
+		};
+		return btn;
+	}
+
+	private async Task TriggerLoadPlaylistFromUrlAsync()
+	{
+		if (ViewModel == null || _playlistUrlTextBox == null) return;
+		string url = _playlistUrlTextBox.Text.Trim();
+		if (string.IsNullOrWhiteSpace(url)) return;
+		await ViewModel.LoadPlaylistFromUrlAsync(url);
+	}
+
+	private void RefreshPlaylistToolbarUi()
+	{
+		if (_playlistToolbarCard == null) return;
+		bool isDark = IsStreamingDark;
+
+		// 常驻显示在流媒体平台选择侧边栏下方
+		_playlistToolbarCard.Visibility = Visibility.Visible;
+
+		_playlistToolbarCard.Background = new SolidColorBrush(isDark ? Color.FromArgb(40, 30, 41, 59) : Color.FromArgb(200, 255, 255, 255));
+		_playlistToolbarCard.BorderBrush = new SolidColorBrush(isDark ? Color.FromArgb(65, 148, 163, 184) : Color.FromArgb(80, 203, 213, 225));
+		_playlistToolbarCard.BorderThickness = new Thickness(1);
+
+		string scope = ViewModel?.PlaylistScopeMode ?? "created";
+		int importedCount = ViewModel?.ImportedPlaylists.Count ?? 0;
+
+		if (_playlistScopeImportedBtn != null)
+		{
+			_playlistScopeImportedBtn.Content = Loc.F("已导入歌单 ({0})", importedCount);
+		}
+
+		void StylePill(Button? pill, bool active)
+		{
+			if (pill == null) return;
+			var normalBg = active
+				? Color.FromArgb(255, 99, 102, 241)
+				: (isDark ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(18, 15, 23, 42));
+			var hoverBg = active
+				? Color.FromArgb(255, 79, 70, 229)
+				: (isDark ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(30, 15, 23, 42));
+			var pressedBg = active
+				? Color.FromArgb(255, 67, 56, 202)
+				: (isDark ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(42, 15, 23, 42));
+			var borderCol = active
+				? Color.FromArgb(255, 99, 102, 241)
+				: (isDark ? Color.FromArgb(45, 255, 255, 255) : Color.FromArgb(30, 148, 163, 184));
+			Brush fg = active
+				? new SolidColorBrush(Colors.White)
+				: (isDark ? new SolidColorBrush(Color.FromArgb(255, 226, 232, 240)) : new SolidColorBrush(Color.FromArgb(255, 51, 65, 85)));
+
+			pill.Background = new SolidColorBrush(normalBg);
+			pill.BorderBrush = new SolidColorBrush(borderCol);
+			pill.Foreground = fg;
+			pill.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+			ApplyInteractiveButtonResources(pill, normalBg, hoverBg, pressedBg, borderCol, borderCol, borderCol, fg, fg, fg);
+		}
+
+		StylePill(_playlistScopeCreatedBtn, scope == "created");
+		StylePill(_playlistScopeAllBtn, scope == "all");
+		StylePill(_playlistScopeImportedBtn, scope == "imported");
+
+		if (_playlistRefreshBtn != null)
+		{
+			var normalBg = isDark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(20, 99, 102, 241);
+			var hoverBg = isDark ? Color.FromArgb(52, 255, 255, 255) : Color.FromArgb(34, 99, 102, 241);
+			var pressedBg = isDark ? Color.FromArgb(68, 255, 255, 255) : Color.FromArgb(48, 99, 102, 241);
+			var fg = new SolidColorBrush(isDark ? Color.FromArgb(255, 199, 210, 254) : Color.FromArgb(255, 79, 70, 229));
+			_playlistRefreshBtn.Background = new SolidColorBrush(normalBg);
+			_playlistRefreshBtn.Foreground = fg;
+			ApplyInteractiveButtonResources(_playlistRefreshBtn, normalBg, hoverBg, pressedBg, Colors.Transparent, Colors.Transparent, Colors.Transparent, fg, fg, fg);
+		}
 	}
 
 	private Border CreateTabButton(string tabName, bool isSelected)
@@ -850,16 +1078,41 @@ public sealed partial class StreamingPage : Page
 		}
 	}
 
+	private Action? _onAccountStateChanged;
+	private Action? _onImportedPlaylistsChanged;
+	private System.ComponentModel.PropertyChangedEventHandler? _onViewModelPropertyChanged;
+	private System.Collections.Specialized.NotifyCollectionChangedEventHandler? _onRecentSearchesChanged;
+	private System.Collections.Specialized.NotifyCollectionChangedEventHandler? _onResultsCollectionChanged;
+
+	private void UnbindViewModel()
+	{
+		if (_boundViewModel == null) return;
+		var vm = _boundViewModel;
+		if (_onAccountStateChanged != null) vm.AccountStateChanged -= _onAccountStateChanged;
+		if (_onImportedPlaylistsChanged != null) vm.ImportedPlaylistsChanged -= _onImportedPlaylistsChanged;
+		if (_onViewModelPropertyChanged != null) vm.PropertyChanged -= _onViewModelPropertyChanged;
+		if (_onRecentSearchesChanged != null) vm.RecentSearches.CollectionChanged -= _onRecentSearchesChanged;
+		if (_onResultsCollectionChanged != null)
+		{
+			vm.ArtistSongs.CollectionChanged -= _onResultsCollectionChanged;
+			vm.ArtistAlbums.CollectionChanged -= _onResultsCollectionChanged;
+			vm.PlaylistSongs.CollectionChanged -= _onResultsCollectionChanged;
+			vm.AlbumTracks.CollectionChanged -= _onResultsCollectionChanged;
+			vm.Results.CollectionChanged -= _onResultsCollectionChanged;
+		}
+		_boundViewModel = null;
+	}
+
 	private void BindViewModel()
 	{
 		if (ViewModel == null) return;
 
 		if (!ReferenceEquals(_boundViewModel, ViewModel))
 		{
+			UnbindViewModel();
 			_boundViewModel = ViewModel;
 
-			// 账号登录与状态变动事件监听
-			ViewModel.AccountStateChanged += () =>
+			_onAccountStateChanged = () =>
 			{
 				DispatcherQueue.TryEnqueue(() =>
 				{
@@ -869,11 +1122,20 @@ public sealed partial class StreamingPage : Page
 				});
 			};
 
-			// 监听 ViewModel 属性变化
-			ViewModel.PropertyChanged += (s, e) =>
+			_onImportedPlaylistsChanged = () =>
 			{
 				DispatcherQueue.TryEnqueue(() =>
 				{
+					RefreshPlaylistToolbarUi();
+					RefreshResultsUi();
+				});
+			};
+
+			_onViewModelPropertyChanged = (s, e) =>
+			{
+				DispatcherQueue.TryEnqueue(() =>
+				{
+					if (ViewModel == null) return;
 					if (e.PropertyName == nameof(ViewModel.StatusMessage) && _statusNoticeTb != null)
 					{
 						_statusNoticeTb.Text = ViewModel.StatusMessage;
@@ -886,7 +1148,10 @@ public sealed partial class StreamingPage : Page
 							_loadMoreBtn.Content = ViewModel.IsSearching ? Loc.T("加载中...") : Loc.T("加载更多");
 						}
 					}
-					else if (e.PropertyName == nameof(ViewModel.IsInAlbumDetail) ||
+					else if (e.PropertyName == nameof(ViewModel.SelectedTab) ||
+					         e.PropertyName == nameof(ViewModel.PlaylistScopeMode) ||
+					         e.PropertyName == nameof(ViewModel.IsCurrentPlaylistImported) ||
+					         e.PropertyName == nameof(ViewModel.IsInAlbumDetail) ||
 					         e.PropertyName == nameof(ViewModel.IsLoadingAlbumTracks) ||
 					         e.PropertyName == nameof(ViewModel.CurrentAlbumItem) ||
 					         e.PropertyName == nameof(ViewModel.IsInArtistDetail) ||
@@ -902,6 +1167,11 @@ public sealed partial class StreamingPage : Page
 					         e.PropertyName == nameof(ViewModel.HasMorePlaylistSongs) ||
 					         e.PropertyName == nameof(ViewModel.CurrentPlaylistItem))
 					{
+						if (e.PropertyName == nameof(ViewModel.SelectedTab))
+						{
+							UpdateTabHighlights(ViewModel.SelectedTab);
+						}
+						RefreshPlaylistToolbarUi();
 						RefreshResultsUi();
 					}
 					else if (e.PropertyName == nameof(ViewModel.IsNeteaseLoggedIn) ||
@@ -915,12 +1185,12 @@ public sealed partial class StreamingPage : Page
 				});
 			};
 
-			ViewModel.RecentSearches.CollectionChanged += (s, e) =>
+			_onRecentSearchesChanged = (s, e) =>
 			{
 				DispatcherQueue.TryEnqueue(RefreshRecentSearchesUi);
 			};
 
-			ViewModel.ArtistSongs.CollectionChanged += (s, e) =>
+			_onResultsCollectionChanged = (s, e) =>
 			{
 				if (_refreshResultsQueued) return;
 				_refreshResultsQueued = true;
@@ -931,49 +1201,15 @@ public sealed partial class StreamingPage : Page
 				});
 			};
 
-			ViewModel.ArtistAlbums.CollectionChanged += (s, e) =>
-			{
-				if (_refreshResultsQueued) return;
-				_refreshResultsQueued = true;
-				DispatcherQueue.TryEnqueue(() =>
-				{
-					_refreshResultsQueued = false;
-					RefreshResultsUi();
-				});
-			};
-
-			ViewModel.PlaylistSongs.CollectionChanged += (s, e) =>
-			{
-				if (_refreshResultsQueued) return;
-				_refreshResultsQueued = true;
-				DispatcherQueue.TryEnqueue(() =>
-				{
-					_refreshResultsQueued = false;
-					RefreshResultsUi();
-				});
-			};
-
-			ViewModel.AlbumTracks.CollectionChanged += (s, e) =>
-			{
-				if (_refreshResultsQueued) return;
-				_refreshResultsQueued = true;
-				DispatcherQueue.TryEnqueue(() =>
-				{
-					_refreshResultsQueued = false;
-					RefreshResultsUi();
-				});
-			};
-
-			ViewModel.Results.CollectionChanged += (s, e) =>
-			{
-				if (_refreshResultsQueued) return;
-				_refreshResultsQueued = true;
-				DispatcherQueue.TryEnqueue(() =>
-				{
-					_refreshResultsQueued = false;
-					RefreshResultsUi();
-				});
-			};
+			ViewModel.AccountStateChanged += _onAccountStateChanged;
+			ViewModel.ImportedPlaylistsChanged += _onImportedPlaylistsChanged;
+			ViewModel.PropertyChanged += _onViewModelPropertyChanged;
+			ViewModel.RecentSearches.CollectionChanged += _onRecentSearchesChanged;
+			ViewModel.ArtistSongs.CollectionChanged += _onResultsCollectionChanged;
+			ViewModel.ArtistAlbums.CollectionChanged += _onResultsCollectionChanged;
+			ViewModel.PlaylistSongs.CollectionChanged += _onResultsCollectionChanged;
+			ViewModel.AlbumTracks.CollectionChanged += _onResultsCollectionChanged;
+			ViewModel.Results.CollectionChanged += _onResultsCollectionChanged;
 		}
 
 		// 初始刷新 UI
@@ -981,6 +1217,7 @@ public sealed partial class StreamingPage : Page
 		RefreshAccountCardUi();
 		RefreshPlatformsUi();
 		UpdateTabHighlights(ViewModel.SelectedTab);
+		RefreshPlaylistToolbarUi();
 		if (_tableTitleHeaderTb != null)
 		{
 			_tableTitleHeaderTb.Text = Loc.T(ViewModel.SelectedTab);
@@ -1339,7 +1576,8 @@ public sealed partial class StreamingPage : Page
 	/// </summary>
 	private async Task ShowLoginDialogAsync(string? defaultPlatform = null)
 	{
-		if (ViewModel == null || this.XamlRoot == null) return;
+		if (ViewModel == null || this.XamlRoot == null || _isDialogShowing) return;
+		_isDialogShowing = true;
 
 		var dialog = new ContentDialog
 		{
@@ -1350,12 +1588,14 @@ public sealed partial class StreamingPage : Page
 		};
 
 		var cts = new CancellationTokenSource();
+		CancellationToken ct = cts.Token;
+		bool dialogClosed = false;
 		dialog.Closed += (s, e) =>
 		{
+			dialogClosed = true;
 			try
 			{
 				cts.Cancel();
-				cts.Dispose();
 			}
 			catch { }
 		};
@@ -1531,7 +1771,7 @@ public sealed partial class StreamingPage : Page
 		CancellationTokenSource? neteaseCookieDebounceCts = null;
 		async Task SubmitNeteaseCookieAsync(string txt, bool isAuto)
 		{
-			if (neteaseCookieSubmitting || cts.IsCancellationRequested) return;
+			if (neteaseCookieSubmitting || dialogClosed || ct.IsCancellationRequested) return;
 			if (string.IsNullOrEmpty(txt))
 			{
 				if (!isAuto)
@@ -1593,7 +1833,7 @@ public sealed partial class StreamingPage : Page
 			try
 			{
 				await Task.Delay(500, localCts.Token);
-				if (!localCts.Token.IsCancellationRequested && !cts.IsCancellationRequested)
+				if (!localCts.Token.IsCancellationRequested && !dialogClosed && !ct.IsCancellationRequested)
 				{
 					await SubmitNeteaseCookieAsync(cookieBox.Text.Trim(), isAuto: true);
 				}
@@ -1860,12 +2100,13 @@ public sealed partial class StreamingPage : Page
 
 				qqWebView.CoreWebView2.SourceChanged += async (s, args) =>
 				{
-					if (!qqIsProcessing && !cts.IsCancellationRequested)
+					if (!qqIsProcessing && !dialogClosed && !ct.IsCancellationRequested)
 					{
 						await Task.Delay(250);
+						if (dialogClosed || ct.IsCancellationRequested) return;
 						DispatcherQueue.TryEnqueue(() =>
 						{
-							if (!qqIsProcessing && !cts.IsCancellationRequested)
+							if (!qqIsProcessing && !dialogClosed && !ct.IsCancellationRequested)
 							{
 								qqTimer.Start();
 							}
@@ -1875,6 +2116,7 @@ public sealed partial class StreamingPage : Page
 
 				qqWebView.CoreWebView2.NavigationCompleted += async (s, args) =>
 				{
+					if (dialogClosed || ct.IsCancellationRequested) return;
 					qqLoadingOverlay.Visibility = Visibility.Collapsed;
 					string currentUrl = qqWebView.CoreWebView2?.Source ?? string.Empty;
 					if (currentUrl.Contains("graph.qq.com/oauth2.0/show", StringComparison.OrdinalIgnoreCase))
@@ -1885,7 +2127,7 @@ public sealed partial class StreamingPage : Page
 						}
 						catch { }
 					}
-					if (!qqIsProcessing)
+					if (!qqIsProcessing && !dialogClosed && !ct.IsCancellationRequested)
 					{
 						if (qqStatusTb.Visibility == Visibility.Collapsed)
 						{
@@ -1939,7 +2181,7 @@ public sealed partial class StreamingPage : Page
 
 		qqTimer.Tick += async (ts, te) =>
 		{
-			if (qqIsProcessing || cts.IsCancellationRequested || qqWebView.CoreWebView2 == null) return;
+			if (qqIsProcessing || dialogClosed || ct.IsCancellationRequested || qqWebView.CoreWebView2 == null) return;
 
 			try
 			{
@@ -2008,19 +2250,17 @@ public sealed partial class StreamingPage : Page
 					await Task.Delay(600);
 					DispatcherQueue.TryEnqueue(() =>
 					{
-						try { cts.Cancel(); dialog.Hide(); } catch { }
+						try { dialogClosed = true; cts.Cancel(); dialog.Hide(); } catch { }
 					});
 					return;
-					qqStatusTb.Foreground = new SolidColorBrush(Color.FromArgb(255, 34, 197, 94));
-					await Task.Delay(1000);
-					dialog.Hide();
 				}
 				else
 				{
+					if (dialogClosed || ct.IsCancellationRequested) return;
 					qqStatusTb.Text = msg;
 					qqStatusTb.Foreground = new SolidColorBrush(Color.FromArgb(255, 239, 68, 68));
 					qqIsProcessing = false;
-					qqTimer.Start();
+					if (!dialogClosed && !ct.IsCancellationRequested) qqTimer.Start();
 				}
 			}
 			catch (Exception ex)
@@ -2033,7 +2273,7 @@ public sealed partial class StreamingPage : Page
 		CancellationTokenSource? qqManualDebounceCts = null;
 		async Task SubmitQQManualCookieAsync(string txt, bool isAuto)
 		{
-			if (qqManualSubmitting || qqIsProcessing || cts.IsCancellationRequested) return;
+			if (qqManualSubmitting || qqIsProcessing || dialogClosed || ct.IsCancellationRequested) return;
 			if (string.IsNullOrEmpty(txt))
 			{
 				if (!isAuto)
@@ -2096,7 +2336,7 @@ public sealed partial class StreamingPage : Page
 			try
 			{
 				await Task.Delay(500, localCts.Token);
-				if (!localCts.Token.IsCancellationRequested && !cts.IsCancellationRequested)
+				if (!localCts.Token.IsCancellationRequested && !dialogClosed && !ct.IsCancellationRequested)
 				{
 					await SubmitQQManualCookieAsync(qqCookieBox.Text.Trim(), isAuto: true);
 				}
@@ -2176,7 +2416,7 @@ public sealed partial class StreamingPage : Page
 		CancellationTokenSource? spDebounceCts = null;
 		async Task SubmitSpotifyCredentialAsync(string txt, bool isAuto)
 		{
-			if (spSubmitting || cts.IsCancellationRequested) return;
+			if (spSubmitting || dialogClosed || ct.IsCancellationRequested) return;
 			if (string.IsNullOrEmpty(txt))
 			{
 				if (!isAuto)
@@ -2234,7 +2474,7 @@ public sealed partial class StreamingPage : Page
 			try
 			{
 				await Task.Delay(500, localCts.Token);
-				if (!localCts.Token.IsCancellationRequested && !cts.IsCancellationRequested)
+				if (!localCts.Token.IsCancellationRequested && !dialogClosed && !ct.IsCancellationRequested)
 				{
 					await SubmitSpotifyCredentialAsync(spCredentialBox.Text.Trim(), isAuto: true);
 				}
@@ -2272,12 +2512,14 @@ public sealed partial class StreamingPage : Page
 
 		async Task LoadQrAsync()
 		{
+			if (dialogClosed || ct.IsCancellationRequested) return;
 			expiredOverlay.Visibility = Visibility.Collapsed;
 			qrLoadingRing.IsActive = true;
 			statusTb.Text = Loc.T("正在向网易云请求登录二维码...");
 			statusTb.Foreground = dialogSubHeaderBrush;
 
 			string? unikey = await ViewModel.RequestQrKeyAsync();
+			if (dialogClosed || ct.IsCancellationRequested) return;
 			if (string.IsNullOrEmpty(unikey))
 			{
 				qrLoadingRing.IsActive = false;
@@ -2289,6 +2531,7 @@ public sealed partial class StreamingPage : Page
 
 			currentUnikey = unikey;
 			var (qrUrl, qrImgBase64) = await ViewModel.CreateQrAsync(unikey);
+			if (dialogClosed || ct.IsCancellationRequested) return;
 			currentQrUrl = qrUrl;
 
 			try
@@ -2301,6 +2544,7 @@ public sealed partial class StreamingPage : Page
 					var ras = ms.AsRandomAccessStream();
 					var bi = new BitmapImage();
 					await bi.SetSourceAsync(ras);
+					if (dialogClosed || ct.IsCancellationRequested) return;
 					qrImg.Source = bi;
 				}
 				else
@@ -2311,15 +2555,17 @@ public sealed partial class StreamingPage : Page
 			}
 			catch
 			{
+				if (dialogClosed || ct.IsCancellationRequested) return;
 				string fallbackQr = $"https://quickchart.io/qr?size=200&text={Uri.EscapeDataString(qrUrl)}";
 				qrImg.Source = new BitmapImage(new Uri(fallbackQr));
 			}
 
+			if (dialogClosed || ct.IsCancellationRequested) return;
 			qrLoadingRing.IsActive = false;
 			statusTb.Text = Loc.T("请使用网易云音乐手机 App 扫码登录");
 			statusTb.Foreground = dialogSubHeaderBrush;
 
-			_ = PollQrStatusAsync(unikey, cts.Token);
+			_ = PollQrStatusAsync(unikey, ct);
 		}
 
 		async Task PollQrStatusAsync(string unikey, CancellationToken ct)
@@ -2414,6 +2660,7 @@ public sealed partial class StreamingPage : Page
 
 		pivot.SelectionChanged += async (s, e) =>
 		{
+			if (dialogClosed || ct.IsCancellationRequested) return;
 			if (pivot.SelectedIndex == 0)
 			{
 				qqTimer.Stop();
@@ -2422,7 +2669,7 @@ public sealed partial class StreamingPage : Page
 			else if (pivot.SelectedIndex == 2)
 			{
 				await EnsureQQWebViewInitializedAsync();
-				if (!qqIsProcessing) qqTimer.Start();
+				if (!qqIsProcessing && !dialogClosed && !ct.IsCancellationRequested) qqTimer.Start();
 			}
 			else
 			{
@@ -2439,7 +2686,24 @@ public sealed partial class StreamingPage : Page
 			_ = EnsureQQWebViewInitializedAsync();
 		}
 
-		await dialog.ShowAsync();
+		try
+		{
+			if (this.XamlRoot != null)
+			{
+				await dialog.ShowAsync();
+			}
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"ShowLoginDialogAsync failed: {ex.Message}");
+		}
+		finally
+		{
+			dialogClosed = true;
+			try { cts.Cancel(); } catch { }
+			try { qqTimer.Stop(); } catch { }
+			_isDialogShowing = false;
+		}
 	}
 
 	/// <summary>
@@ -2455,7 +2719,8 @@ public sealed partial class StreamingPage : Page
 	/// </summary>
 	private async Task ShowAccountDetailsDialogAsync(string? targetPlatform = null)
 	{
-		if (ViewModel == null || this.XamlRoot == null) return;
+		if (ViewModel == null || this.XamlRoot == null || _isDialogShowing) return;
+		_isDialogShowing = true;
 
 		string platform = targetPlatform ?? ViewModel.SelectedPlatform;
 		var acc = ViewModel.GetAccount(platform);
@@ -2639,7 +2904,21 @@ public sealed partial class StreamingPage : Page
 		rootSp.Children.Add(actionsGrid);
 		dialog.Content = rootSp;
 
-		await dialog.ShowAsync();
+		try
+		{
+			if (this.XamlRoot != null)
+			{
+				await dialog.ShowAsync();
+			}
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"ShowAccountDetailsDialogAsync failed: {ex.Message}");
+		}
+		finally
+		{
+			_isDialogShowing = false;
+		}
 	}
 
 	private void RefreshRecentSearchesUi()
@@ -3149,13 +3428,42 @@ public sealed partial class StreamingPage : Page
 		};
 		var playAllSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
 		playAllSp.Children.Add(new FontIcon { Glyph = "\uE768", FontSize = 11, Foreground = new SolidColorBrush(Colors.White) });
-		playAllSp.Children.Add(new TextBlock { Text = Loc.T("播放歌单全部"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White) });
+		playAllSp.Children.Add(new TextBlock { Text = Loc.T("设为播放队列并播放"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White) });
 		playAllBtn.Content = playAllSp;
 		playAllBtn.Click += async (s, e) =>
 		{
 			if (ViewModel != null) await ViewModel.PlayPlaylistAllAsync();
 		};
 		actionStack.Children.Add(playAllBtn);
+
+		var importBtn = new Button
+		{
+			Padding = new Thickness(12, 7, 12, 7),
+			CornerRadius = new CornerRadius(16),
+			Background = new SolidColorBrush(isDark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(22, 99, 102, 241)),
+			Foreground = titleBrush,
+			BorderThickness = new Thickness(0),
+			IsEnabled = ViewModel.PlaylistTotalSongsLoaded > 0
+		};
+		var importSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+		importSp.Children.Add(new FontIcon { Glyph = "\uE74E", FontSize = 11, Foreground = new SolidColorBrush(accentColor) });
+		importSp.Children.Add(new TextBlock
+		{
+			Text = ViewModel.IsCurrentPlaylistImported ? Loc.T("更新已导入") : Loc.T("导入歌单"),
+			FontSize = 12,
+			FontWeight = FontWeights.SemiBold,
+			Foreground = titleBrush
+		});
+		importBtn.Content = importSp;
+		importBtn.Click += async (s, e) =>
+		{
+			if (ViewModel != null)
+			{
+				await ViewModel.ImportPlaylistAsync();
+				RefreshPlaylistToolbarUi();
+			}
+		};
+		actionStack.Children.Add(importBtn);
 
 		var addAllBtn = new Button
 		{
@@ -3203,9 +3511,15 @@ public sealed partial class StreamingPage : Page
 		bool inArtistDetail = ViewModel.IsInArtistDetail && ViewModel.CurrentArtistItem != null;
 		bool inPlaylistDetail = !inArtistDetail && ViewModel.IsInPlaylistDetail && ViewModel.CurrentPlaylistItem != null;
 		bool inAlbumDetail = !inArtistDetail && !inPlaylistDetail && ViewModel.IsInAlbumDetail && ViewModel.CurrentAlbumItem != null;
+		bool wideActions = !inArtistDetail && !inPlaylistDetail && !inAlbumDetail && ViewModel.SelectedTab == "歌单";
+		if (_playlistToolbarCard != null)
+		{
+			_playlistToolbarCard.Visibility = Visibility.Visible;
+		}
 		if (_tableHeaderGrid != null)
 		{
 			_tableHeaderGrid.Visibility = inArtistDetail ? Visibility.Collapsed : Visibility.Visible;
+			ApplyResultTableColumns(_tableHeaderGrid, wideActions);
 		}
 		if (_albumDetailHeaderCard != null)
 		{
@@ -3225,7 +3539,8 @@ public sealed partial class StreamingPage : Page
 		}
 		if (_loadMoreBtn != null)
 		{
-			_loadMoreBtn.Visibility = (inArtistDetail || inPlaylistDetail || inAlbumDetail) ? Visibility.Collapsed : Visibility.Visible;
+			bool hideLoadMore = inArtistDetail || inPlaylistDetail || inAlbumDetail || (ViewModel.SelectedTab == "歌单" && ViewModel.PlaylistScopeMode == "imported");
+			_loadMoreBtn.Visibility = hideLoadMore ? Visibility.Collapsed : Visibility.Visible;
 		}
 		if (_tableTitleHeaderTb != null)
 		{
@@ -3252,7 +3567,7 @@ public sealed partial class StreamingPage : Page
 
 			foreach (var plSong in ViewModel.PlaylistSongs)
 			{
-				_songListStackPanel.Children.Add(CreateResultRowCard(plSong, isAlbumRow: false, isArtistRow: false, isPlaylistRow: false, openAlbumViaArtist: false, isDark, titleBrush, subtitleBrush, sourceBrush, mutedBrush, accentIconColor));
+				_songListStackPanel.Children.Add(CreateResultRowCard(plSong, isAlbumRow: false, isArtistRow: false, isPlaylistRow: false, openAlbumViaArtist: false, isDark, titleBrush, subtitleBrush, sourceBrush, mutedBrush, accentIconColor, inPlaylistDetail: true));
 			}
 			if (ViewModel.HasMorePlaylistSongs)
 			{
@@ -3358,7 +3673,8 @@ public sealed partial class StreamingPage : Page
 		Brush subtitleBrush,
 		Brush sourceBrush,
 		Brush mutedBrush,
-		Color accentIconColor)
+		Color accentIconColor,
+		bool inPlaylistDetail = false)
 	{
 			var rowCard = new Border
 			{
@@ -3386,7 +3702,7 @@ public sealed partial class StreamingPage : Page
 			};
 
 			var rowGrid = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
-			ApplyResultTableColumns(rowGrid);
+			ApplyResultTableColumns(rowGrid, wideActions: isPlaylistRow);
 
 			// 0. 序号
 			var idxTb = new TextBlock
@@ -3482,7 +3798,7 @@ public sealed partial class StreamingPage : Page
 			var qualitySp = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
 			qualitySp.Children.Add(new TextBlock
 			{
-				Text = item.RawInfo.Source,
+				Text = Loc.T(item.RawInfo.Source),
 				FontSize = 11,
 				FontWeight = FontWeights.SemiBold,
 				Foreground = sourceBrush,
@@ -3534,7 +3850,13 @@ public sealed partial class StreamingPage : Page
 				Content = new FontIcon { Glyph = "\uE768", FontSize = 12, Foreground = new SolidColorBrush(accentIconColor) },
 				Tag = item
 			};
-			ToolTipService.SetToolTip(playBtn, isArtistRow ? Loc.T("播放艺人全部歌曲") : (isPlaylistRow ? Loc.T("播放歌单全部") : (isAlbumRow ? Loc.T("播放整张专辑") : Loc.T("播放单曲"))));
+			ToolTipService.SetToolTip(playBtn, isArtistRow
+				? Loc.T("播放艺人全部歌曲")
+				: (isPlaylistRow
+					? Loc.T("播放歌单全部")
+					: (isAlbumRow
+						? Loc.T("播放整张专辑")
+						: (inPlaylistDetail ? Loc.T("仅播放此单曲") : Loc.T("播放单曲")))));
 			ApplyFlatActionButtonStyle(playBtn);
 			playBtn.Click += async (s, e) =>
 			{
@@ -3543,10 +3865,39 @@ public sealed partial class StreamingPage : Page
 					if (isArtistRow) await ViewModel!.PlayArtistAllAsync(m);
 					else if (isPlaylistRow) await ViewModel!.PlayPlaylistAllAsync(m);
 					else if (isAlbumRow) await ViewModel!.PlayAlbumAllAsync(m);
-					else await ViewModel.PlayTrackAsync(m);
+					else if (inPlaylistDetail) await ViewModel!.PlaySingleTrackOnlyAsync(m);
+					else await ViewModel!.PlayTrackAsync(m);
 				}
 			};
 			actionsSp.Children.Add(playBtn);
+
+			if (isPlaylistRow && ViewModel != null)
+			{
+				bool alreadyImported = ViewModel.IsPlaylistImported(item);
+				var importRowBtn = new Button
+				{
+					Width = 28,
+					Height = 28,
+					Padding = new Thickness(0),
+					CornerRadius = new CornerRadius(14),
+					Background = new SolidColorBrush(Colors.Transparent),
+					BorderThickness = new Thickness(0),
+					BorderBrush = new SolidColorBrush(Colors.Transparent),
+					Content = new FontIcon { Glyph = "\uE74E", FontSize = 11, Foreground = alreadyImported ? new SolidColorBrush(accentIconColor) : mutedBrush },
+					Tag = item
+				};
+				ToolTipService.SetToolTip(importRowBtn, alreadyImported ? Loc.T("更新已导入") : Loc.T("导入歌单"));
+				ApplyFlatActionButtonStyle(importRowBtn);
+				importRowBtn.Click += async (s, e) =>
+				{
+					if (s is Button b && b.Tag is StreamingItemViewModel m && ViewModel != null)
+					{
+						await ViewModel.ImportPlaylistAsync(m);
+						RefreshPlaylistToolbarUi();
+					}
+				};
+				actionsSp.Children.Add(importRowBtn);
+			}
 
 			var queueBtn = new Button
 			{
@@ -3622,6 +3973,33 @@ public sealed partial class StreamingPage : Page
 					}
 				};
 				actionsSp.Children.Add(enterAlbumBtn);
+				if (isPlaylistRow && ViewModel?.PlaylistScopeMode == "imported")
+				{
+					var removeImportedBtn = new Button
+					{
+						Width = 28,
+						Height = 28,
+						Padding = new Thickness(0),
+						CornerRadius = new CornerRadius(14),
+						Background = new SolidColorBrush(Colors.Transparent),
+						BorderThickness = new Thickness(0),
+						BorderBrush = new SolidColorBrush(Colors.Transparent),
+						Content = new FontIcon { Glyph = "\uE74D", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(255, 239, 68, 68)) },
+						Tag = item
+					};
+					ToolTipService.SetToolTip(removeImportedBtn, Loc.T("移除已导入歌单"));
+					ApplyFlatActionButtonStyle(removeImportedBtn);
+					removeImportedBtn.Click += (s, e) =>
+					{
+						if (s is Button b && b.Tag is StreamingItemViewModel m && ViewModel != null)
+						{
+							string key = StreamingViewModel.BuildImportedPlaylistKey(m.RawInfo.Source, m.Id, m.RawInfo.ExternalId);
+							ViewModel.DeleteImportedPlaylist(key);
+							RefreshPlaylistToolbarUi();
+						}
+					};
+					actionsSp.Children.Add(removeImportedBtn);
+				}
 			}
 			else
 			{
@@ -3639,7 +4017,8 @@ public sealed partial class StreamingPage : Page
 				else if (isPlaylistRow) await ViewModel!.OpenPlaylistAsync(item);
 				else if (isAlbumRow && openAlbumViaArtist) await ViewModel!.OpenAlbumFromArtistAsync(item);
 				else if (isAlbumRow) await ViewModel!.OpenAlbumAsync(item);
-				else await ViewModel.PlayTrackAsync(item);
+				else if (inPlaylistDetail) await ViewModel!.PlaySingleTrackOnlyAsync(item);
+				else await ViewModel!.PlayTrackAsync(item);
 			};
 
 			return rowCard;

@@ -328,28 +328,43 @@ public sealed class FormatConverterService
 	{
 		LibVLC vlc = GetOrCreateTranscodeVlc();
 		using var media = new Media(vlc, new Uri(inputPath));
-		string escapedDst = outputFlacPath.Replace("\"", "\\\"");
+		string escapedDst = outputFlacPath.Replace("\\", "\\\\").Replace("\"", "\\\"");
 		media.AddOption($":sout=#transcode{{acodec=flac,channels=2}}:std{{access=file,mux=raw,dst=\"{escapedDst}\"}}");
 		media.AddOption(":sout-keep");
 
-		using var mp = new MediaPlayer(media);
 		using var done = new ManualResetEventSlim(false);
 		bool failed = false;
 
-		mp.EndReached += (_, _) => done.Set();
-		mp.EncounteredError += (_, _) =>
+		EventHandler<EventArgs> onEndReached = (_, _) => done.Set();
+		EventHandler<EventArgs> onEncounteredError = (_, _) =>
 		{
 			failed = true;
 			done.Set();
 		};
-		mp.Stopped += (_, _) => done.Set();
+		EventHandler<EventArgs> onStopped = (_, _) => done.Set();
 
-		if (!mp.Play())
-			throw new InvalidOperationException("LibVLC 无法启动 FLAC 转码管线");
-
-		while (!done.Wait(150))
+		var mp = new MediaPlayer(media);
+		try
 		{
-			ct.ThrowIfCancellationRequested();
+			mp.EndReached += onEndReached;
+			mp.EncounteredError += onEncounteredError;
+			mp.Stopped += onStopped;
+
+			if (!mp.Play())
+				throw new InvalidOperationException("LibVLC 无法启动 FLAC 转码管线");
+
+			while (!done.Wait(150))
+			{
+				ct.ThrowIfCancellationRequested();
+			}
+		}
+		finally
+		{
+			mp.EndReached -= onEndReached;
+			mp.EncounteredError -= onEncounteredError;
+			mp.Stopped -= onStopped;
+			try { mp.Stop(); } catch { }
+			try { mp.Dispose(); } catch { }
 		}
 
 		if (failed || !File.Exists(outputFlacPath) || new FileInfo(outputFlacPath).Length == 0)

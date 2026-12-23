@@ -1,0 +1,2385 @@
+/* ==========================================================================
+   FurinaPlayer Built-In Lyric Styles (25 1-to-1 Faithful Stage Renderers)
+   Strictly scoped to #ppt-slide.layout-furinaplayer / #slide-layout-furinaplayer so the 3
+   preserved base layouts (ppt-vinyl, netease, applemusic) remain untouched.
+   ========================================================================== */
+
+#ppt-slide.layout-furinaplayer .slide-bg-overlay {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+#ppt-slide.layout-furinaplayer[data-furinaplayer-bg]:not([data-furinaplayer-bg="default"]) .furinaplayer-bg-canvas {
+  z-index: 2;
+}
+
+#slide-layout-furinaplayer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 0 !important;
+  margin: 0;
+  overflow: hidden;
+  z-index: 5;
+  container-type: size;
+  color: #f8fafc;
+  font-family: var(--ppt-lyric-font, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif);
+  user-select: none;
+}
+
+.furinaplayer-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  container-type: size;
+  --furinaplayer-u: min(1cqw, 1.7778cqh);
+  --furinaplayer-a1: var(--furinaplayer-a1-rgb, 124 156 255);
+  --furinaplayer-a2: var(--furinaplayer-a2-rgb, 244 114 182);
+  --furinaplayer-bg-deep: var(--furinaplayer-base-rgb, 11 15 26);
+  --furinaplayer-ink: #f8fafc;
+  --furinaplayer-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  --furinaplayer-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+.furinaplayer-stage[data-own-backdrop="true"] {
+  background: #080b12;
+}
+
+.furinaplayer-bg-cover-blur {
+  position: absolute;
+  inset: -4cqw;
+  background-position: center;
+  background-size: cover;
+  filter: blur(2.6cqw) brightness(0.42) saturate(1.18);
+  transform: scale(1.08);
+  pointer-events: none;
+  z-index: 0;
+  transition: background-image 0.55s ease;
+}
+
+.furinaplayer-bg-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 85% 75% at 50% 45%, rgba(8, 12, 22, 0.25), rgba(4, 6, 12, 0.78)),
+    linear-gradient(180deg, rgba(6, 8, 14, 0.35) 0%, transparent 25%, rgba(4, 6, 12, 0.65) 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.furinaplayer-canvas-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.furinaplayer-stage-layer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+}
+
+/* Word highlight continuous sweep */
+.furinaplayer-word {
+  display: inline-block;
+  white-space: pre-wrap;
+  --furinaplayer-word-p: 0;
+  color: rgba(255, 255, 255, 0.46);
+  transition: color 0.12s linear, text-shadow 0.2s ease, transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.furinaplayer-word.furinaplayer-word--sweep {
+  --edge: calc(var(--furinaplayer-word-p, 0) * 124% - 12%);
+  background-image: linear-gradient(
+    90deg,
+    var(--furinaplayer-word-lit, #ffffff) calc(var(--edge) - 10%),
+    var(--furinaplayer-word-dim, rgba(255, 255, 255, 0.44)) calc(var(--edge) + 12%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.furinaplayer-line[data-past="true"] .furinaplayer-word.furinaplayer-word--sweep {
+  --furinaplayer-word-p: 1;
+}
+
+.furinaplayer-line[data-active="true"] .furinaplayer-word[data-lit="true"] {
+  color: var(--furinaplayer-word-lit, #ffffff);
+}
+
+/* Shared minimal floating track badge */
+.furinaplayer-mini-header {
+  position: absolute;
+  top: 3.4cqh;
+  left: 4.2cqw;
+  z-index: 8;
+  max-width: 44cqw;
+  pointer-events: none;
+}
+
+.furinaplayer-mini-header__title {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 2.05);
+  font-weight: 650;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+}
+
+.furinaplayer-mini-header__sub {
+  margin: 0.35cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.28);
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Shared empty / instrumental notice */
+.furinaplayer-empty-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  height: 100%;
+  padding: 2cqw;
+  color: rgba(255, 255, 255, 0.68);
+  font-size: calc(var(--furinaplayer-u) * 2.1);
+  line-height: 1.5;
+}
+
+.furinaplayer-empty-notice small {
+  margin-top: 0.8cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.25);
+  opacity: 0.62;
+}
+
+/* Scrollbar hiding for lyric streams */
+.furinaplayer-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 84%, transparent 100%);
+}
+.furinaplayer-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.furinaplayer-lyric-item {
+  cursor: pointer;
+  padding: 1.55cqh 1.2cqw;
+  border-radius: 0.9cqw;
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.36s ease, filter 0.36s ease;
+  transform-origin: left center;
+}
+
+.furinaplayer-lyric-item:hover {
+  opacity: 0.92 !important;
+}
+
+.furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 2.55);
+  font-weight: 640;
+  line-height: 1.32;
+  color: rgba(248, 250, 252, 0.46);
+  transition: color 0.3s ease, font-size 0.3s ease;
+}
+
+.furinaplayer-lyric-item__trans {
+  margin-top: 0.55cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.48);
+  font-weight: 450;
+  line-height: 1.38;
+  color: rgba(226, 232, 240, 0.42);
+}
+
+.furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.35);
+  font-weight: 760;
+  color: #ffffff;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.42);
+}
+
+.furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__trans {
+  color: rgba(241, 245, 249, 0.84);
+}
+
+.furinaplayer-lyric-item[data-dist="1"] { opacity: 0.58; }
+.furinaplayer-lyric-item[data-dist="2"] { opacity: 0.36; }
+.furinaplayer-lyric-item[data-dist="3"] { opacity: 0.2; }
+.furinaplayer-lyric-item[data-dist="far"] { opacity: 0.1; }
+
+/* ==========================================================================
+   1. DEFAULT (简约 / Minimal)
+   ========================================================================== */
+.furinaplayer-stage[data-style="default"] .furinaplayer-split {
+  display: grid;
+  grid-template-columns: 38cqw minmax(0, 1fr);
+  align-items: center;
+  gap: 5cqw;
+  width: 100%;
+  height: 100%;
+  padding: 6cqh 6cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="default"] .furinaplayer-left-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2.4cqh;
+}
+
+.furinaplayer-stage[data-style="default"] .furinaplayer-cover-box {
+  width: 26cqw;
+  aspect-ratio: 1;
+  border-radius: 1.4cqw;
+  overflow: hidden;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 2.2cqh 5cqh rgba(0, 0, 0, 0.46), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  transition: transform 0.35s ease;
+}
+
+.furinaplayer-stage[data-style="default"] .furinaplayer-cover-box:hover {
+  transform: scale(1.02);
+}
+
+.furinaplayer-stage[data-style="default"] .furinaplayer-cover-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.furinaplayer-stage[data-style="default"] .furinaplayer-meta-block h2 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 2.55);
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.furinaplayer-stage[data-style="default"] .furinaplayer-meta-block p {
+  margin: 0.8cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.48);
+  color: rgba(226, 232, 240, 0.72);
+}
+
+.furinaplayer-stage[data-style="default"] .furinaplayer-scroll {
+  height: 82cqh;
+  padding-right: 1cqw;
+}
+
+/* ==========================================================================
+   2. LUMINOUS (浮光 / Gleam)
+   ========================================================================== */
+.furinaplayer-stage[data-style="luminous"] {
+  background: #070911;
+}
+
+.furinaplayer-stage[data-style="luminous"] .furinaplayer-bg-cover-blur {
+  filter: blur(4cqw) brightness(0.32) saturate(1.4);
+  opacity: 0.75;
+}
+
+.furinaplayer-stage[data-style="luminous"] .furinaplayer-luminous-aurora {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 68% 58% at 24% 26%, rgb(var(--furinaplayer-a1) / 0.28), transparent 62%),
+    radial-gradient(ellipse 58% 60% at 78% 72%, rgb(var(--furinaplayer-a2) / 0.22), transparent 64%),
+    radial-gradient(ellipse 90% 80% at 32% 52%, transparent 0%, rgba(7, 9, 17, 0.72) 100%);
+}
+
+.furinaplayer-stage[data-style="luminous"] .furinaplayer-luminous-beam {
+  position: absolute;
+  inset: -15% -25%;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(108deg, transparent 34%, rgba(210, 228, 255, 0.08) 49%, rgba(255, 255, 255, 0.14) 50%, rgba(162, 194, 255, 0.07) 52%, transparent 66%);
+  animation: furinaplayer-beam-drift 9s ease-in-out infinite alternate;
+  animation-play-state: paused;
+}
+
+.furinaplayer-stage[data-style="luminous"][data-playing="true"] .furinaplayer-luminous-beam {
+  animation-play-state: running;
+}
+
+@keyframes furinaplayer-beam-drift {
+  0% { transform: translateX(-12%) rotate(-2deg); opacity: 0.55; }
+  100% { transform: translateX(12%) rotate(2deg); opacity: 0.95; }
+}
+
+.furinaplayer-stage[data-style="luminous"] .furinaplayer-scroll {
+  height: 100%;
+  padding: 13cqh 8cqw 14cqh;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="luminous"] .furinaplayer-lyric-item {
+  padding: 1.9cqh 0;
+}
+
+.furinaplayer-stage[data-style="luminous"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 2.7);
+  color: rgba(226, 232, 250, 0.34);
+}
+
+.furinaplayer-stage[data-style="luminous"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.9);
+  letter-spacing: -0.015em;
+  --furinaplayer-word-lit: #ffffff;
+  --furinaplayer-word-dim: rgba(236, 240, 255, 0.38);
+  filter: drop-shadow(0 0 1.2cqw rgb(var(--furinaplayer-a1) / 0.45));
+}
+
+/* ==========================================================================
+   3. AFTERGLOW (余音 / Afterglow Words) - Pure Typography Focus, No Cover
+   ========================================================================== */
+.furinaplayer-stage[data-style="afterglow"] {
+  background: #0d1017;
+}
+
+.furinaplayer-stage[data-style="afterglow"] .furinaplayer-bg-cover-blur {
+  filter: blur(4.2cqw) brightness(0.28) saturate(1.25);
+}
+
+.furinaplayer-stage[data-style="afterglow"] .furinaplayer-afterglow-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 8cqh 8cqw;
+  box-sizing: border-box;
+  text-align: center;
+  gap: 2.8cqh;
+}
+
+.furinaplayer-stage[data-style="afterglow"] .furinaplayer-ag-ghost {
+  font-size: calc(var(--furinaplayer-u) * 2.25);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.24);
+  filter: blur(0.6px);
+  max-width: 78cqw;
+  min-height: 3.4cqh;
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+.furinaplayer-stage[data-style="afterglow"] .furinaplayer-ag-current {
+  max-width: 84cqw;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="afterglow"] .furinaplayer-ag-current__main {
+  font-size: calc(var(--furinaplayer-u) * 4.5);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.28;
+  --furinaplayer-word-lit: #ffffff;
+  --furinaplayer-word-dim: rgba(255, 255, 255, 0.28);
+  filter: drop-shadow(0 0 1.8cqw rgb(var(--furinaplayer-a1) / 0.35));
+}
+
+.furinaplayer-stage[data-style="afterglow"] .furinaplayer-ag-current__trans {
+  margin-top: 1.5cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.9);
+  color: rgba(226, 232, 240, 0.72);
+}
+
+/* ==========================================================================
+   4. AFTERGLOW COVER (余晖 / Afterlight)
+   ========================================================================== */
+.furinaplayer-stage[data-style="afterglowCover"] {
+  background: #1b1513;
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-bg-cover-blur {
+  filter: blur(3.5cqw) brightness(0.4) saturate(1.25);
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-bg-vignette {
+  background:
+    radial-gradient(ellipse 64% 72% at 24% 50%, rgba(217, 119, 6, 0.22), transparent 62%),
+    linear-gradient(125deg, rgba(35, 22, 16, 0.52), rgba(14, 11, 10, 0.8));
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-split {
+  display: grid;
+  grid-template-columns: 36cqw minmax(0, 1fr);
+  align-items: center;
+  gap: 5cqw;
+  width: 100%;
+  height: 100%;
+  padding: 6cqh 5.5cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-left-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2.2cqh;
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-cover-box {
+  width: 28cqw;
+  aspect-ratio: 1;
+  border-radius: 1.1cqw;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 2.5cqh 6cqh rgba(0, 0, 0, 0.56), 0 0 4cqw rgba(241, 194, 143, 0.24);
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-cover-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-meta-block h2 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 2.45);
+  font-weight: 700;
+  color: #fdf6ec;
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-meta-block p {
+  margin: 0.7cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.45);
+  color: rgba(241, 194, 143, 0.78);
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-scroll {
+  height: 84cqh;
+}
+
+.furinaplayer-stage[data-style="afterglowCover"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.55);
+  --furinaplayer-word-lit: #ffe5c2;
+  --furinaplayer-word-dim: rgba(249, 245, 237, 0.36);
+  filter: drop-shadow(0 0 1.2cqw rgba(241, 194, 143, 0.38));
+}
+
+/* ==========================================================================
+   5. SEAMLESS COVER (融景 / Seamless)
+   ========================================================================== */
+.furinaplayer-stage[data-style="seamlessCover"] {
+  background: #141110;
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-seamless-ambient {
+  position: absolute;
+  inset: -4cqw;
+  background-size: cover;
+  background-position: center;
+  filter: blur(2.6cqw) brightness(0.32) saturate(0.9);
+  opacity: 0.85;
+  z-index: 0;
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-seamless-artwork {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: min(68%, 104cqh);
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: 1;
+  cursor: pointer;
+  -webkit-mask-image:
+    linear-gradient(90deg, #000 44%, rgba(0, 0, 0, 0.88) 61%, transparent 100%),
+    linear-gradient(180deg, #000 35%, rgba(0, 0, 0, 0.92) 53%, transparent 96%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(90deg, #000 44%, rgba(0, 0, 0, 0.88) 61%, transparent 100%),
+    linear-gradient(180deg, #000 35%, rgba(0, 0, 0, 0.92) 53%, transparent 96%);
+  mask-composite: intersect;
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-seamless-layout {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 44cqw minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  padding: 5cqh 5cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-seamless-meta {
+  align-self: end;
+  padding-bottom: 3.5cqh;
+  padding-right: 2cqw;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.72);
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-seamless-meta h2 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 2.9);
+  font-weight: 760;
+  color: #f8f5f0;
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-seamless-meta p {
+  margin: 0.9cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.55);
+  color: rgba(248, 245, 240, 0.76);
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-scroll {
+  height: 88cqh;
+  align-self: center;
+  padding-left: 2cqw;
+}
+
+.furinaplayer-stage[data-style="seamlessCover"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.75);
+  --furinaplayer-word-lit: #ffffff;
+  --furinaplayer-word-dim: rgba(248, 245, 240, 0.4);
+}
+
+/* ==========================================================================
+   6. FOLDED (折光 / Prism)
+   ========================================================================== */
+.furinaplayer-stage[data-style="folded"] {
+  background: #020912;
+  color: #f1f5f7;
+}
+
+.furinaplayer-stage[data-style="folded"] .furinaplayer-folded-prism {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 84% 70% at 16% 22%, rgba(69, 216, 238, 0.28), transparent 62%),
+    radial-gradient(ellipse 78% 68% at 84% 78%, rgba(161, 116, 229, 0.28), transparent 60%),
+    linear-gradient(128deg, transparent 29%, rgba(69, 216, 238, 0.14) 30%, rgba(255, 255, 255, 0.18) 30.3%, transparent 31.2%),
+    linear-gradient(52deg, transparent 61%, rgba(161, 116, 229, 0.16) 62%, rgba(223, 250, 255, 0.16) 62.3%, transparent 63.4%);
+}
+
+.furinaplayer-stage[data-style="folded"] .furinaplayer-folded-creases {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(116deg, transparent 48%, rgba(255, 255, 255, 0.09) 48.2%, transparent 48.5%),
+    linear-gradient(22deg, transparent 67%, rgba(69, 216, 238, 0.12) 67.15%, transparent 67.4%);
+}
+
+.furinaplayer-stage[data-style="folded"] .furinaplayer-scroll {
+  height: 100%;
+  padding: 13cqh 11cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="folded"] .furinaplayer-lyric-item {
+  border-left: 2px solid transparent;
+  padding-left: 1.8cqw;
+}
+
+.furinaplayer-stage[data-style="folded"] .furinaplayer-lyric-item[data-active="true"] {
+  border-left-color: #45d8ee;
+  background: linear-gradient(90deg, rgba(69, 216, 238, 0.12), rgba(161, 116, 229, 0.05) 60%, transparent);
+}
+
+.furinaplayer-stage[data-style="folded"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.55);
+  background: linear-gradient(92deg, #ffffff 0%, #9df3ff 52%, #e0c3ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* ==========================================================================
+   7. ROSE VINYL (留声 / Resonance)
+   ========================================================================== */
+.furinaplayer-stage[data-style="roseVinyl"] {
+  background: #171116;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-bg-cover-blur {
+  filter: blur(3.2cqw) brightness(0.46) saturate(1.1);
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-bg-vignette {
+  background:
+    radial-gradient(ellipse 75% 75% at 28% 50%, rgba(190, 24, 93, 0.24), transparent 62%),
+    linear-gradient(125deg, rgba(24, 16, 22, 0.45), rgba(18, 12, 17, 0.8));
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-grid {
+  display: grid;
+  grid-template-columns: 42cqw minmax(0, 1fr);
+  align-items: center;
+  gap: 4.5cqw;
+  width: 100%;
+  height: 100%;
+  padding: 6cqh 5.5cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-left {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.6cqh;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-turntable {
+  position: relative;
+  width: 34.5cqw;
+  height: 25cqw;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-sleeve {
+  position: relative;
+  z-index: 2;
+  width: 22cqw;
+  height: 22cqw;
+  border-radius: 0.75cqw;
+  overflow: hidden;
+  box-shadow: 0.8cqw 1.6cqh 4cqh rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(245, 179, 207, 0.22);
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-sleeve img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-record {
+  position: absolute;
+  right: 0.8cqw;
+  width: 21cqw;
+  height: 21cqw;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.08) 0%, transparent 48%),
+    repeating-radial-gradient(circle at 50% 50%, #141215 0 2px, #211c21 3px, #121013 4px);
+  box-shadow: 0 1.4cqh 3.5cqh rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(245, 179, 207, 0.16);
+  display: grid;
+  place-items: center;
+  animation: furinaplayer-spin 16s linear infinite;
+  animation-play-state: paused;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"][data-playing="true"] .furinaplayer-rv-record {
+  animation-play-state: running;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-label {
+  width: 8.6cqw;
+  height: 8.6cqw;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid rgba(245, 179, 207, 0.45);
+  position: relative;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-label img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-spindle {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 1.2cqw;
+  height: 1.2cqw;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #f8f0f4;
+  box-shadow: inset 0 0 0 2px #171116;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-meta {
+  text-align: center;
+  max-width: 34cqw;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-meta h2 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 2.25);
+  color: #f8f0f4;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-rv-meta p {
+  margin: 0.6cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.4);
+  color: rgba(244, 224, 232, 0.72);
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-scroll {
+  height: 82cqh;
+}
+
+.furinaplayer-stage[data-style="roseVinyl"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  color: #ffffff;
+  font-size: calc(var(--furinaplayer-u) * 3.4);
+  text-shadow: 0 0 2cqw rgba(245, 179, 207, 0.45), 0 2px 12px rgba(0, 0, 0, 0.55);
+}
+
+/* ==========================================================================
+   8. KINETIC POSTER (跃字 / Kinetic - KineticDepthLyricsView)
+   ========================================================================== */
+.furinaplayer-stage[data-style="kineticPoster"] {
+  background: #060e1a;
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-perspective {
+  position: absolute;
+  inset: 0;
+  perspective: 900px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 4;
+  padding: 6cqh 7cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-ghosts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 13cqh 8cqw;
+  box-sizing: border-box;
+  opacity: 0.16;
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-ghost {
+  font-size: calc(var(--furinaplayer-u) * 3.1);
+  font-weight: 800;
+  color: #dbeafe;
+  filter: blur(1.8px);
+  transform: translateZ(-80px) scale(0.92);
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-ghost--next {
+  text-align: right;
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-active {
+  text-align: center;
+  transform-style: preserve-3d;
+  animation: furinaplayer-kd-punch 0.58s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes furinaplayer-kd-punch {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 3cqh, -120px) rotateX(10deg) scale(0.9);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotateX(0deg) scale(1);
+    filter: blur(0);
+  }
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-main {
+  font-size: calc(var(--furinaplayer-u) * 4.8);
+  font-weight: 850;
+  line-height: 1.24;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-shadow: 0 0 2.5cqw rgb(var(--furinaplayer-a1) / 0.55), 0 0.8cqh 2.4cqh rgba(0, 0, 0, 0.55);
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-char {
+  display: inline-block;
+  white-space: pre-wrap;
+  animation: furinaplayer-kd-char-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--ci, 0) * 24ms);
+}
+
+@keyframes furinaplayer-kd-char-rise {
+  from { opacity: 0; transform: translateY(2.2cqh) scale(0.86); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.furinaplayer-stage[data-style="kineticPoster"] .furinaplayer-kd-trans {
+  margin-top: 2.2cqh;
+  font-size: calc(var(--furinaplayer-u) * 2.05);
+  color: rgba(226, 232, 240, 0.82);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+/* ==========================================================================
+   9. COVER STAGE (画境 / Canvas)
+   ========================================================================== */
+.furinaplayer-stage[data-style="coverStage"] {
+  background: #17191e;
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-bg-cover-blur {
+  filter: blur(3.2cqw) brightness(0.45) saturate(1.15);
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-cs-grid {
+  display: grid;
+  grid-template-columns: 42cqw minmax(0, 1fr);
+  align-items: center;
+  gap: 5cqw;
+  width: 100%;
+  height: 100%;
+  padding: 6cqh 6cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-cs-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 2.4cqh;
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-cs-art {
+  width: 34cqw;
+  aspect-ratio: 1;
+  border-radius: 1cqw;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 3cqh 7cqh rgba(0, 0, 0, 0.62), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-cs-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-cs-copy h2 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 2.45);
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-cs-copy p {
+  margin: 0.7cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.45);
+  color: rgba(248, 250, 252, 0.72);
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-scroll {
+  height: 86cqh;
+}
+
+.furinaplayer-stage[data-style="coverStage"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.5);
+}
+
+/* ==========================================================================
+   10. COVER ONLY (纯封面 / Cover only)
+   ========================================================================== */
+.furinaplayer-stage[data-style="coverOnly"] {
+  background: #12141c;
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-bg-cover-blur {
+  filter: blur(3.6cqw) brightness(0.45) saturate(1.22);
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-coveronly-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 3.2cqh;
+  text-align: center;
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-coveronly-card {
+  position: relative;
+  width: min(32cqw, 52cqh);
+  aspect-ratio: 1;
+  border-radius: 1.5cqw;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 3.2cqh 7.5cqh rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-coveronly-card:hover {
+  transform: scale(1.03);
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-coveronly-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-coveronly-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, transparent 45%);
+  pointer-events: none;
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-coveronly-caption h2 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 3.1);
+  font-weight: 740;
+  color: #ffffff;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
+}
+
+.furinaplayer-stage[data-style="coverOnly"] .furinaplayer-coveronly-caption p {
+  margin: 0.9cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.72);
+  color: rgba(241, 245, 249, 0.78);
+}
+
+/* ==========================================================================
+   11. JIZURA (Afterglow - Editorial Graphic Poster Stage)
+   ========================================================================== */
+.furinaplayer-stage[data-style="jizura"] {
+  --jz-bg: #EAE4F6;
+  --jz-fg: #3A2C5E;
+  --jz-sub: #8577B0;
+  --jz-accent: #8E6FD6;
+  --jz-accent2: #F29DB4;
+  --jz-dim: #DDD4EE;
+  --jz-ghost-a: #B7A5E8;
+  --jz-ghost-b: #F6B7C8;
+  background: var(--jz-bg);
+  color: var(--jz-fg);
+  transition: background-color 0.45s ease, color 0.45s ease;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-poster {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 5.2cqh 5.5cqw;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid color-mix(in srgb, var(--jz-fg) 18%, transparent);
+  padding-bottom: 1.5cqh;
+  z-index: 4;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-meta {
+  font-family: var(--furinaplayer-mono);
+  font-size: calc(var(--furinaplayer-u) * 1.18);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--jz-sub);
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-look-btn {
+  border: 1px solid color-mix(in srgb, var(--jz-fg) 22%, transparent);
+  background: color-mix(in srgb, var(--jz-dim) 65%, transparent);
+  color: var(--jz-fg);
+  font-family: var(--furinaplayer-mono);
+  font-size: calc(var(--furinaplayer-u) * 1.12);
+  padding: 0.55cqh 1.2cqw;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 0.2s ease, background 0.2s ease;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-look-btn:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--jz-accent) 22%, var(--jz-bg));
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-ghost-word {
+  position: absolute;
+  left: -2cqw;
+  top: 22cqh;
+  font-size: calc(var(--furinaplayer-u) * 16);
+  font-weight: 900;
+  line-height: 0.9;
+  letter-spacing: -0.04em;
+  color: var(--jz-ghost-a);
+  opacity: 0.16;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-ghost-word--b {
+  top: auto;
+  bottom: 12cqh;
+  left: auto;
+  right: -2cqw;
+  color: var(--jz-ghost-b);
+  opacity: 0.14;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-center {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2.2cqh;
+  max-width: 82cqw;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-prev {
+  font-size: calc(var(--furinaplayer-u) * 1.85);
+  color: var(--jz-sub);
+  opacity: 0.65;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-active {
+  font-size: calc(var(--furinaplayer-u) * 4.65);
+  font-weight: 850;
+  line-height: 1.22;
+  color: var(--jz-fg);
+  letter-spacing: -0.02em;
+  animation: furinaplayer-jz-pop 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-active span.accent {
+  color: var(--jz-accent);
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-trans {
+  font-size: calc(var(--furinaplayer-u) * 1.9);
+  color: var(--jz-sub);
+  font-weight: 500;
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-next {
+  font-size: calc(var(--furinaplayer-u) * 1.85);
+  color: var(--jz-accent2);
+  opacity: 0.85;
+}
+
+@keyframes furinaplayer-jz-pop {
+  from { opacity: 0; transform: translateY(1.8cqh); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.furinaplayer-stage[data-style="jizura"] .furinaplayer-jz-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid color-mix(in srgb, var(--jz-fg) 18%, transparent);
+  padding-top: 1.5cqh;
+  z-index: 4;
+  font-size: calc(var(--furinaplayer-u) * 1.32);
+  color: var(--jz-sub);
+}
+
+/* ==========================================================================
+   12. BLOSSOM (Blossom - Canvas2D Aurora + Falling Sakura Stage)
+   ========================================================================== */
+.furinaplayer-stage[data-style="blossom"] {
+  background: #160f1d;
+}
+
+.furinaplayer-stage[data-style="blossom"] .furinaplayer-blossom-ui {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 8cqh 8cqw;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.furinaplayer-stage[data-style="blossom"] .furinaplayer-blossom-prev {
+  font-size: calc(var(--furinaplayer-u) * 2.05);
+  color: rgba(255, 224, 238, 0.45);
+  margin-bottom: 2.4cqh;
+}
+
+.furinaplayer-stage[data-style="blossom"] .furinaplayer-blossom-active {
+  font-size: calc(var(--furinaplayer-u) * 4.2);
+  font-weight: 760;
+  line-height: 1.3;
+  color: #fff5f9;
+  text-shadow: 0 0 2.2cqw rgba(255, 175, 210, 0.58), 0 3px 18px rgba(15, 6, 18, 0.62);
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="blossom"] .furinaplayer-blossom-trans {
+  margin-top: 1.6cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.82);
+  color: rgba(255, 214, 232, 0.84);
+}
+
+.furinaplayer-stage[data-style="blossom"] .furinaplayer-blossom-next {
+  margin-top: 2.8cqh;
+  font-size: calc(var(--furinaplayer-u) * 2.05);
+  color: rgba(255, 224, 238, 0.5);
+}
+
+/* ==========================================================================
+   13. CASSETTE (磁带 / Cassette)
+   ========================================================================== */
+.furinaplayer-stage[data-style="cassette"] {
+  background: linear-gradient(180deg, #1b1730 0%, #3b243b 48%, #7a3e48 76%, #18131d 100%);
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-skyline {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 36cqh;
+  background:
+    radial-gradient(ellipse 70% 80% at 50% 10%, rgba(251, 191, 36, 0.22), transparent 65%),
+    linear-gradient(180deg, transparent 0%, rgba(12, 10, 18, 0.92) 72%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-layout {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  gap: 4.5cqh;
+  padding: 4cqh 6cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-deck {
+  position: relative;
+  width: 56cqw;
+  aspect-ratio: 1.58;
+  border-radius: 1.8cqw;
+  background: linear-gradient(155deg, #2b272a 0%, #191619 65%, #110f12 100%);
+  box-shadow:
+    0 3cqh 7cqh rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.5);
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+  padding: 2.2cqw 2.4cqw 3.8cqw;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-screw {
+  position: absolute;
+  width: 1.1cqw;
+  height: 1.1cqw;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #9ca3af, #374151);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-screw--tl { top: 1cqw; left: 1cqw; }
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-screw--tr { top: 1cqw; right: 1cqw; }
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-screw--bl { bottom: 1cqw; left: 1cqw; }
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-screw--br { bottom: 1cqw; right: 1cqw; }
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-label {
+  width: 100%;
+  height: 82%;
+  border-radius: 0.9cqw;
+  background: linear-gradient(180deg, #f7ecd8 0%, #ead6b7 38%, #d97742 38%, #c2410c 44%, #262124 44%);
+  padding: 1.4cqw 2cqw;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-label-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.2cqw;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-art {
+  width: 4.8cqw;
+  height: 4.8cqw;
+  border-radius: 0.45cqw;
+  overflow: hidden;
+  flex: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-titles {
+  flex: 1;
+  min-width: 0;
+  color: #291d18;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-titles h3 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 1.9);
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-titles p {
+  margin: 0.25cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.22);
+  color: #6b4432;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-side {
+  font-family: var(--furinaplayer-mono);
+  font-size: calc(var(--furinaplayer-u) * 1.8);
+  font-weight: 900;
+  color: #7c2d12;
+  border: 2px solid #7c2d12;
+  padding: 0.15cqw 0.65cqw;
+  border-radius: 0.35cqw;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-window {
+  position: relative;
+  height: 11cqw;
+  margin: 0.6cqw 3.2cqw 0.4cqw;
+  border-radius: 0.8cqw;
+  background: rgba(12, 10, 14, 0.9);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2.6cqw;
+  overflow: hidden;
+  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.85);
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-spool-wrap {
+  position: relative;
+  width: 8.6cqw;
+  height: 8.6cqw;
+  display: grid;
+  place-items: center;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-tape-pack {
+  position: absolute;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle, #181412 0 2px, #29221d 3px);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: width 0.25s linear, height 0.25s linear;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-reel {
+  position: relative;
+  z-index: 2;
+  width: 5.4cqw;
+  height: 5.4cqw;
+  animation: furinaplayer-spin 4.2s linear infinite;
+  animation-play-state: paused;
+}
+
+.furinaplayer-stage[data-style="cassette"][data-playing="true"] .furinaplayer-cas-reel {
+  animation-play-state: running;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-meter {
+  flex: 1;
+  height: 3.4cqw;
+  margin: 0 2cqw;
+  border-radius: 0.35cqw;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: 0 0.6cqw;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-meter i {
+  display: block;
+  width: 1px;
+  height: 45%;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-trap {
+  position: absolute;
+  bottom: 0.65cqw;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 34cqw;
+  height: 2.3cqw;
+  background: #141114;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0.5cqw 0.5cqw 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 0 3cqw;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-trap span {
+  width: 1cqw;
+  height: 1cqw;
+  border-radius: 50%;
+  background: #09080a;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-lyric-box {
+  text-align: center;
+  max-width: 78cqw;
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-lyric-main {
+  font-size: calc(var(--furinaplayer-u) * 3.15);
+  font-weight: 740;
+  color: #fef3c7;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
+}
+
+.furinaplayer-stage[data-style="cassette"] .furinaplayer-cas-lyric-trans {
+  margin-top: 0.8cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.6);
+  color: rgba(254, 243, 199, 0.72);
+}
+
+/* ==========================================================================
+   14. CURTAIN (垂帘 / Curtain - Vertical Calligraphy Columns)
+   ========================================================================== */
+.furinaplayer-stage[data-style="curtain"] {
+  background: linear-gradient(90deg, #0d1016 0%, #151923 52%, #0c0e14 100%);
+}
+
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-bg-cover-blur {
+  filter: blur(3.8cqw) brightness(0.28) saturate(0.95);
+}
+
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+}
+
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col {
+  position: absolute;
+  top: 14cqh;
+  left: 56cqw;
+  height: 70cqh;
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  font-family: "Noto Serif SC", "Songti SC", "STSong", "Hiragino Mincho ProN", Georgia, serif;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.4cqw;
+  cursor: pointer;
+  transform-origin: 50% 0%;
+  transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.42s ease, filter 0.42s ease;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col__main {
+  font-size: calc(var(--furinaplayer-u) * 3.15);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: #f3ede2;
+}
+
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col__trans {
+  font-size: calc(var(--furinaplayer-u) * 1.5);
+  color: rgba(226, 199, 153, 0.72);
+  letter-spacing: 0.08em;
+}
+
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col[data-pos="0"] {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) scale(1.06);
+  filter: drop-shadow(0 0 1.4cqw rgba(242, 237, 228, 0.35));
+}
+
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col[data-pos="p1"] { opacity: 0.55; pointer-events: auto; transform: translateX(calc(-50% + 11.5cqw)) scale(0.84); }
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col[data-pos="p2"] { opacity: 0.3; pointer-events: auto; transform: translateX(calc(-50% + 22cqw)) scale(0.76); }
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col[data-pos="p3"] { opacity: 0.14; pointer-events: auto; transform: translateX(calc(-50% + 32cqw)) scale(0.7); }
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col[data-pos="n1"] { opacity: 0.55; pointer-events: auto; transform: translateX(calc(-50% - 11.5cqw)) scale(0.84); }
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col[data-pos="n2"] { opacity: 0.3; pointer-events: auto; transform: translateX(calc(-50% - 22cqw)) scale(0.76); }
+.furinaplayer-stage[data-style="curtain"] .furinaplayer-curtain-col[data-pos="n3"] { opacity: 0.14; pointer-events: auto; transform: translateX(calc(-50% - 32cqw)) scale(0.7); }
+
+/* ==========================================================================
+   15. DISC (唱盘 / Disc - DiscLyricsView)
+   ========================================================================== */
+.furinaplayer-stage[data-style="disc"] {
+  background: #0a0c12;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-bg-vignette {
+  background:
+    radial-gradient(ellipse 64% 38% at 50% 14%, rgba(255, 255, 255, 0.14), transparent 70%),
+    radial-gradient(ellipse 80% 68% at 50% 42%, transparent 0%, rgba(0, 0, 0, 0.45) 55%, rgba(3, 4, 8, 0.88) 100%);
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-layout {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  height: 100%;
+  padding: 5cqh 6cqw 4.5cqh;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-unit {
+  position: relative;
+  width: min(26cqw, 40cqh);
+  aspect-ratio: 1;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-halo {
+  position: absolute;
+  inset: -14%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.05) 45%, transparent 72%);
+  pointer-events: none;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-spin {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  -webkit-mask: radial-gradient(circle at 50% 50%, transparent 0 8.6%, #000 9%);
+  mask: radial-gradient(circle at 50% 50%, transparent 0 8.6%, #000 9%);
+  box-shadow: 0 1.8cqh 4.2cqh rgba(0, 0, 0, 0.65);
+  animation: furinaplayer-spin 22s linear infinite;
+  animation-play-state: paused;
+}
+
+.furinaplayer-stage[data-style="disc"][data-playing="true"] .furinaplayer-disc-spin {
+  animation-play-state: running;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-spin img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-grooves {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: repeating-radial-gradient(circle at 50% 50%, transparent 0 0.55%, rgba(255, 255, 255, 0.08) 0.65%, rgba(0, 0, 0, 0.12) 0.85%);
+  mix-blend-mode: soft-light;
+  pointer-events: none;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 38deg, transparent 0 6%, rgba(255, 255, 255, 0.36) 13%, transparent 22% 52%, rgba(255, 255, 255, 0.25) 63%, transparent 72% 100%);
+  -webkit-mask: radial-gradient(circle at 50% 50%, transparent 0 8.6%, #000 9%);
+  mask: radial-gradient(circle at 50% 50%, transparent 0 8.6%, #000 9%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-hub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(circle, transparent 0 28.5%, rgba(255, 255, 255, 0.55) 29.5%, rgba(255, 255, 255, 0.2) 38%, rgba(255, 255, 255, 0.32) 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  -webkit-mask: radial-gradient(circle, transparent 0 28.2%, #000 28.8%);
+  mask: radial-gradient(circle, transparent 0 28.2%, #000 28.8%);
+  pointer-events: none;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-scroll {
+  width: 56cqw;
+  height: 35cqh;
+  text-align: center;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-scroll .furinaplayer-lyric-item {
+  transform-origin: center center;
+  padding: 1.1cqh 0;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-scroll .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 2.15);
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-scroll .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 2.85);
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-rail {
+  width: 44cqw;
+  display: flex;
+  align-items: center;
+  gap: 1.4cqw;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-playbtn {
+  width: 3.1cqw;
+  height: 3.1cqw;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-track {
+  position: relative;
+  flex: 1;
+  height: 0.45cqh;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="disc"] .furinaplayer-disc-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.72), #ffffff);
+  border-radius: 999px;
+}
+
+/* ==========================================================================
+   16. CINEMA (影幕 / Cinema - CinemaLyricsView)
+   ========================================================================== */
+.furinaplayer-stage[data-style="cinema"] {
+  background: #04050b;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-grade {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 60% 34% at 72% 58%, rgb(var(--furinaplayer-a2) / 0.2), transparent),
+    radial-gradient(ellipse 40% 40% at 22% 52%, rgb(var(--furinaplayer-a1) / 0.16), transparent),
+    linear-gradient(180deg, rgba(6, 6, 14, 0.32) 0%, transparent 24%, transparent 62%, rgba(4, 4, 10, 0.65) 100%);
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-grade::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 48%;
+  height: 2px;
+  opacity: 0.55;
+  background: linear-gradient(90deg, transparent 0%, rgb(var(--furinaplayer-a1) / 0.55) 22%, rgb(var(--furinaplayer-a2) / 0.35) 48%, transparent 78%);
+  filter: blur(1.5px);
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-grid {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 38cqw minmax(0, 1fr);
+  align-items: center;
+  gap: 5.5cqw;
+  width: 100%;
+  height: 100%;
+  padding: 5cqh 5.5cqw 7cqh;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2.2cqh;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-cover {
+  position: relative;
+  width: 24cqw;
+  aspect-ratio: 1;
+  border-radius: 0.9cqw;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 2.5cqh 6cqh rgba(0, 0, 0, 0.65), 0 0 3.5cqw rgb(var(--furinaplayer-a1) / 0.24);
+  transform: perspective(700px) rotateY(4deg);
+  -webkit-box-reflect: below 0.6cqh linear-gradient(transparent 62%, rgba(255, 255, 255, 0.18));
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.22) 0%, transparent 40%);
+  pointer-events: none;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-title {
+  max-width: 34cqw;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-eyebrow {
+  font-family: var(--furinaplayer-mono);
+  font-size: calc(var(--furinaplayer-u) * 1.05);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.56);
+  margin-bottom: 0.5cqh;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-name {
+  margin: 0;
+  font-family: var(--furinaplayer-serif);
+  font-size: calc(var(--furinaplayer-u) * 3.1);
+  font-weight: 550;
+  line-height: 1.25;
+  color: #ffffff;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-rule {
+  width: 7cqw;
+  height: 1px;
+  margin-top: 1.2cqh;
+  background: linear-gradient(90deg, rgb(var(--furinaplayer-a1) / 0.95), transparent);
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-spec {
+  width: 32cqw;
+  height: 6.5cqh;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.38cqw;
+  margin-top: 0.8cqh;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-cinema-bar {
+  flex: 1;
+  min-height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(180deg, #ffffff 0%, rgb(var(--furinaplayer-a2) / 0.88) 45%, rgb(var(--furinaplayer-a1) / 0.5) 100%);
+  transition: height 0.09s linear;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-scroll {
+  height: 82cqh;
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.55);
+  --furinaplayer-word-lit: #ffffff;
+  --furinaplayer-word-dim: rgba(255, 255, 255, 0.36);
+  filter: drop-shadow(0 0 1.2cqw rgb(var(--furinaplayer-a1) / 0.42));
+}
+
+.furinaplayer-stage[data-style="cinema"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__trans {
+  color: color-mix(in srgb, rgb(var(--furinaplayer-a2)) 58%, #ffffff);
+}
+
+/* ==========================================================================
+   17. KINETIC CHARS (跃动 / Kinetic Type)
+   ========================================================================== */
+.furinaplayer-stage[data-style="kineticChars"] {
+  background: #0b0e14;
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-stage {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  align-content: center;
+  row-gap: 4.5cqh;
+  height: 100%;
+  padding: 11cqh 7cqw 11cqh 9.5cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-rail {
+  position: absolute;
+  top: 10cqh;
+  bottom: 10cqh;
+  left: 3.4cqw;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(233, 238, 248, 0.25) 18%, rgba(233, 238, 248, 0.25) 82%, transparent);
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-row {
+  display: grid;
+  grid-template-columns: 6cqw minmax(0, 1fr);
+  align-items: baseline;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-row--prev {
+  align-self: end;
+  opacity: 0.56;
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-row--next {
+  align-self: start;
+  opacity: 0.56;
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-tag {
+  font-family: var(--furinaplayer-mono);
+  font-size: calc(var(--furinaplayer-u) * 1.12);
+  letter-spacing: 0.24em;
+  color: rgba(233, 238, 248, 0.45);
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-ghost {
+  font-size: calc(var(--furinaplayer-u) * 2.15);
+  font-weight: 500;
+  color: rgba(233, 238, 248, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-active-line {
+  font-size: calc(var(--furinaplayer-u) * 4.8);
+  font-weight: 840;
+  line-height: 1.18;
+  color: #f8fafc;
+  letter-spacing: -0.02em;
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-char {
+  display: inline-block;
+  white-space: pre-wrap;
+  animation: furinaplayer-kc-rise 0.44s cubic-bezier(0.215, 0.61, 0.355, 1) both;
+  animation-delay: calc(var(--ci, 0) * 20ms);
+}
+
+@keyframes furinaplayer-kc-rise {
+  from { opacity: 0; transform: translateY(2.6cqh); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.furinaplayer-stage[data-style="kineticChars"] .furinaplayer-kc-trans {
+  margin-top: 1.2cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.85);
+  color: rgba(125, 211, 252, 0.82);
+}
+
+/* ==========================================================================
+   18 & 19. HALO ORBIT & HALO WHEEL (环绕 / 转盘 - HaloLyricsView)
+   ========================================================================== */
+.furinaplayer-stage[data-style="haloOrbit"],
+.furinaplayer-stage[data-style="haloWheel"] {
+  background: #060913;
+}
+
+.furinaplayer-stage[data-style="haloOrbit"] .furinaplayer-halo-stage,
+.furinaplayer-stage[data-style="haloWheel"] .furinaplayer-halo-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+}
+
+.furinaplayer-stage[data-style="haloOrbit"] .furinaplayer-halo-moon {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(44cqw, 74cqh);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+}
+
+.furinaplayer-stage[data-style="haloWheel"] .furinaplayer-halo-moon {
+  position: absolute;
+  left: 28%;
+  top: 50%;
+  width: min(36cqw, 62cqh);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+}
+
+.furinaplayer-halo-moon-svg {
+  position: absolute;
+  inset: -16%;
+  width: 132%;
+  height: 132%;
+  pointer-events: none;
+}
+
+.furinaplayer-halo-dial {
+  transform-origin: center;
+  animation: furinaplayer-spin 70s linear infinite;
+  animation-play-state: paused;
+}
+
+.furinaplayer-stage[data-playing="true"] .furinaplayer-halo-dial {
+  animation-play-state: running;
+}
+
+.furinaplayer-halo-cover {
+  position: absolute;
+  inset: 22%;
+  border-radius: 50%;
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28), 0 1.4cqh 4.5cqh rgba(4, 5, 10, 0.72);
+  animation: furinaplayer-spin 36s linear infinite;
+  animation-play-state: paused;
+}
+
+.furinaplayer-stage[data-playing="true"] .furinaplayer-halo-cover {
+  animation-play-state: running;
+}
+
+.furinaplayer-halo-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.furinaplayer-halo-orbit-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  z-index: 5;
+  font-family: var(--furinaplayer-serif);
+}
+
+.furinaplayer-halo-arc-glyph {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: pre;
+  transform-origin: 0 0;
+  font-size: calc(var(--furinaplayer-u) * 2.5);
+  font-weight: 560;
+  color: rgba(255, 255, 255, 0.45);
+  text-shadow: 0 0 12px rgba(4, 5, 10, 0.65);
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.furinaplayer-halo-arc-glyph[data-lit="true"] {
+  color: color-mix(in srgb, #ffffff 82%, rgb(var(--furinaplayer-a1)));
+}
+
+.furinaplayer-halo-arc-glyph--next {
+  font-size: calc(var(--furinaplayer-u) * 1.75);
+  color: rgba(255, 255, 255, 0.44);
+}
+
+.furinaplayer-halo-wheel-lines {
+  position: absolute;
+  left: 28%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  z-index: 5;
+}
+
+.furinaplayer-halo-spoke {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 56cqw;
+  padding-left: 20.5cqw;
+  transform-origin: 0 50%;
+  transform: translateY(-50%) rotate(var(--deg, 0deg));
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.4s ease;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--furinaplayer-serif);
+  font-size: calc(var(--furinaplayer-u) * 2.1);
+  color: rgba(255, 255, 255, 0.38);
+}
+
+.furinaplayer-halo-spoke[data-active="true"] {
+  font-size: calc(var(--furinaplayer-u) * 3.05);
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 0 1.2cqw rgb(var(--furinaplayer-a1) / 0.52);
+}
+
+/* ==========================================================================
+   20, 21, 22. PV STARS / PV SCATTER / PV SCROLL (星图 / 散墨 / 长卷)
+   ========================================================================== */
+.furinaplayer-stage[data-style^="pv"] {
+  background: radial-gradient(ellipse 85% 75% at 50% 45%, #11182c 0%, #050812 100%);
+  color: #ede5d2;
+  font-family: var(--furinaplayer-serif);
+}
+
+.furinaplayer-pv-cam {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.furinaplayer-pv-sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.furinaplayer-pv-node {
+  position: absolute;
+  transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
+  white-space: pre;
+  color: #ede5d2;
+  line-height: 1;
+  text-shadow: 0 0 1.4cqw rgba(242, 193, 78, 0.35);
+  animation: furinaplayer-pv-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--pi, 0) * 38ms);
+}
+
+.furinaplayer-pv-node--key {
+  font-weight: 900;
+  color: #fff6dc;
+  text-shadow: 0 0 2.2cqw rgba(242, 193, 78, 0.55);
+}
+
+.furinaplayer-pv-ring {
+  position: absolute;
+  border: 1.5px solid rgba(242, 193, 78, 0.62);
+  border-right-color: transparent;
+  border-bottom-color: rgba(242, 193, 78, 0.22);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  animation: furinaplayer-spin 14s linear infinite;
+}
+
+@keyframes furinaplayer-pv-in {
+  from { opacity: 0; transform: translate(-50%, calc(-50% + 1.5cqh)) scale(0.84) rotate(var(--rot, 0deg)); filter: blur(4px); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(var(--rot, 0deg)); filter: blur(0); }
+}
+
+.furinaplayer-pv-scroll-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 8cqh 8cqw;
+  box-sizing: border-box;
+  gap: 2.8cqh;
+  text-align: center;
+}
+
+.furinaplayer-pv-scroll-line {
+  font-family: var(--furinaplayer-serif);
+  font-weight: 700;
+  font-size: calc(var(--furinaplayer-u) * 4.1);
+  color: #ede5d2;
+  line-height: 1.3;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.6);
+  animation: furinaplayer-pv-glide 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes furinaplayer-pv-glide {
+  from { opacity: 0; transform: translateX(4cqw); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.furinaplayer-pv-translation {
+  position: absolute;
+  left: 8cqw;
+  right: 8cqw;
+  bottom: 7cqh;
+  text-align: center;
+  font-family: var(--ppt-lyric-font, "Microsoft YaHei UI", sans-serif);
+  font-size: calc(var(--furinaplayer-u) * 1.72);
+  color: rgba(237, 229, 210, 0.78);
+  z-index: 6;
+}
+
+/* ==========================================================================
+   23. MIST (雾窗 / Misted glass - MistLyricsView)
+   ========================================================================== */
+.furinaplayer-stage[data-style="mist"] {
+  background: #101926;
+}
+
+.furinaplayer-stage[data-style="mist"] .furinaplayer-mist-text-layer {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  padding: 10cqh 10cqw;
+  box-sizing: border-box;
+  gap: 4.5cqh;
+}
+
+.furinaplayer-stage[data-style="mist"] .furinaplayer-mist-line {
+  max-width: 72cqw;
+  font-size: calc(var(--furinaplayer-u) * 3.7);
+  font-weight: 600;
+  line-height: 1.38;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="mist"] .furinaplayer-mist-line--alt {
+  align-self: flex-end;
+  text-align: right;
+  transform: rotate(0.9deg);
+}
+
+.furinaplayer-stage[data-style="mist"] .furinaplayer-mist-line--main {
+  transform: rotate(-1.2deg);
+}
+
+.furinaplayer-stage[data-style="mist"] .furinaplayer-mist-word {
+  display: inline-block;
+  white-space: pre-wrap;
+  color: rgba(240, 247, 255, 0.94);
+  opacity: 0.34;
+  filter: blur(2.6px);
+  transition: opacity 0.36s ease, filter 0.36s ease, text-shadow 0.36s ease;
+}
+
+.furinaplayer-stage[data-style="mist"] .furinaplayer-mist-word[data-clear="true"] {
+  opacity: 1;
+  filter: blur(0);
+  text-shadow: 0 0 1.4cqw rgba(224, 242, 254, 0.55);
+}
+
+.furinaplayer-stage[data-style="mist"] .furinaplayer-mist-trans {
+  margin-top: 1cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.65);
+  color: rgba(224, 242, 254, 0.72);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* ==========================================================================
+   24. VISUAL NOVEL (视觉小说 / Visual novel - VisualNovelLyricsView)
+   ========================================================================== */
+.furinaplayer-stage[data-style="visualNovel"] {
+  background: #1c101b;
+  --vn-peach: #ffd2df;
+  --vn-ink: #fff8fb;
+  --vn-shadow: rgba(24, 10, 20, 0.72);
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-portrait {
+  position: absolute;
+  left: 6.5cqw;
+  bottom: 10.5cqh;
+  width: min(21cqw, 37cqh);
+  aspect-ratio: 1;
+  border-radius: 1.2cqw;
+  overflow: hidden;
+  border: 1.5px solid rgba(255, 210, 223, 0.45);
+  box-shadow: 0 2cqh 5cqh rgba(0, 0, 0, 0.55);
+  z-index: 4;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-dialogue {
+  position: absolute;
+  left: 30.5cqw;
+  right: 6.5cqw;
+  bottom: 10.5cqh;
+  z-index: 5;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-speaker-row {
+  display: flex;
+  align-items: flex-end;
+  padding-left: 1.4cqw;
+  margin-bottom: -1px;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-speaker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55cqw;
+  padding: 0.45cqh 1.2cqw;
+  border: 1px solid color-mix(in srgb, var(--vn-peach) 48%, transparent);
+  border-radius: 0.65cqw 0.65cqw 0 0;
+  background: linear-gradient(100deg, rgba(141, 74, 98, 0.92), rgba(116, 60, 87, 0.86));
+  color: var(--vn-peach);
+  font-size: calc(var(--furinaplayer-u) * 1.45);
+  font-weight: 600;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-bubble {
+  position: relative;
+  padding: 2.2cqh 2.2cqw 2.4cqh;
+  border-radius: 0.85cqw;
+  background: linear-gradient(105deg, rgba(70, 38, 56, 0.78), rgba(88, 50, 72, 0.62) 65%, rgba(104, 62, 80, 0.42));
+  backdrop-filter: blur(12px);
+  box-shadow: 0 1.4cqh 3.5cqh rgba(0, 0, 0, 0.45);
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-bubble::before,
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-bubble::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--vn-peach) 65%, transparent) 10%, transparent 96%);
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-bubble::before { top: 0; }
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-bubble::after { bottom: 0; }
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-line {
+  font-size: calc(var(--furinaplayer-u) * 2.55);
+  font-weight: 620;
+  line-height: 1.42;
+  color: var(--vn-ink);
+  text-shadow: 0 1px 4px var(--vn-shadow);
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-trans {
+  margin-top: 0.85cqh;
+  font-size: calc(var(--furinaplayer-u) * 1.52);
+  color: rgba(255, 224, 236, 0.8);
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-footer {
+  position: absolute;
+  left: 6.5cqw;
+  right: 6.5cqw;
+  bottom: 2.6cqh;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5cqw;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-commands {
+  display: flex;
+  gap: 0.8cqw;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-btn {
+  border: 1px solid rgba(255, 210, 223, 0.35);
+  background: rgba(70, 38, 56, 0.72);
+  color: #ffe8ef;
+  font-size: calc(var(--furinaplayer-u) * 1.18);
+  padding: 0.55cqh 1.1cqw;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-btn:hover {
+  background: rgba(141, 74, 98, 0.85);
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-timeline {
+  flex: 1;
+  height: 0.45cqh;
+  border-radius: 999px;
+  background: rgba(255, 210, 223, 0.22);
+  overflow: hidden;
+}
+
+.furinaplayer-stage[data-style="visualNovel"] .furinaplayer-vn-timeline-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #f472b6, #ffd2df);
+}
+
+/* ==========================================================================
+   25. WORKSHOP IFRAME STAGES (CatBot:3, Terminal Code, Spectrum Tide)
+   ========================================================================== */
+.furinaplayer-stage[data-style="catbot"] {
+  background: #e8e4dc;
+  color: #0a0a0a;
+}
+
+.furinaplayer-stage[data-style="terminalCode"] {
+  background: #141210;
+  color: #f4efe6;
+}
+
+.furinaplayer-workshop-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  z-index: 4;
+  background: transparent;
+}
+
+.furinaplayer-workshop-frame--bg {
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* 26. SPECTRUM TIDE (频谱流彩 - WebGL Full-Spectrum Background + Lyrics) */
+.furinaplayer-stage[data-style="spectrumTide"] {
+  background: #16111e;
+  color: #f4edf7;
+}
+
+.furinaplayer-tide-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 80% 70% at 24% 50%, rgba(22, 17, 30, 0.28), rgba(14, 10, 22, 0.56)),
+    linear-gradient(180deg, rgba(14, 10, 22, 0.25) 0%, rgba(14, 10, 22, 0.14) 45%, rgba(14, 10, 22, 0.58) 100%);
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-tide-layout {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 38cqw minmax(0, 1fr);
+  align-items: center;
+  gap: 5cqw;
+  width: 100%;
+  height: 100%;
+  padding: 6cqh 6cqw;
+  box-sizing: border-box;
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-tide-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2.4cqh;
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-tide-cover {
+  width: 26cqw;
+  aspect-ratio: 1;
+  border-radius: 1.4cqw;
+  overflow: hidden;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2.4cqh 5.8cqh rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.18);
+  transition: transform 0.35s ease;
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-tide-cover:hover {
+  transform: scale(1.02);
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-tide-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-tide-meta h2 {
+  margin: 0;
+  font-size: calc(var(--furinaplayer-u) * 2.65);
+  font-weight: 740;
+  color: #fff6fc;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.55);
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-tide-meta p {
+  margin: 0.75cqh 0 0;
+  font-size: calc(var(--furinaplayer-u) * 1.48);
+  color: rgba(235, 218, 240, 0.82);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-scroll {
+  height: 82cqh;
+  padding-right: 1cqw;
+}
+
+.furinaplayer-stage[data-style="spectrumTide"] .furinaplayer-lyric-item[data-active="true"] .furinaplayer-lyric-item__main {
+  font-size: calc(var(--furinaplayer-u) * 3.55);
+  --furinaplayer-word-lit: #ffffff;
+  --furinaplayer-word-dim: rgba(244, 237, 247, 0.42);
+  filter: drop-shadow(0 2px 14px rgba(0, 0, 0, 0.55));
+}
+
+@keyframes furinaplayer-spin {
+  to { transform: rotate(360deg); }
+}

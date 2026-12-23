@@ -57,6 +57,7 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 	private TextBlock? _sleepStatusText;
 	private Microsoft.UI.Dispatching.DispatcherQueueTimer? _sleepTimer;
 	private DateTime? _sleepDeadlineUtc;
+	private FurinaPlayer.Audio.AudioEngine? _subscribedVolumeEngine;
 
 	public static event Action? OpenNowPlayingRequested;
 	public event Action? NavigateToPlayingRequested;
@@ -74,19 +75,7 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 
 	public void RequestOpenNowPlaying()
 	{
-		OpenNowPlayingRequested?.Invoke();
 		NavigateToPlayingRequested?.Invoke();
-
-		try
-		{
-			var win = WindowManager.CurrentWindow;
-			if (win != null)
-			{
-				var navMethod = win.GetType().GetMethod("NavigateTo", new[] { typeof(string) });
-				navMethod?.Invoke(win, new object[] { "playing" });
-			}
-		}
-		catch { }
 	}
 
 	private void AttachOpenNowPlayingGesture(UIElement? element)
@@ -99,16 +88,8 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 		}
 		catch { }
 
-		element.PointerPressed -= OnTrackInfoPointerPressed;
-		element.PointerPressed += OnTrackInfoPointerPressed;
 		element.Tapped -= OnTrackInfoTapped;
 		element.Tapped += OnTrackInfoTapped;
-	}
-
-	private void OnTrackInfoPointerPressed(object sender, PointerRoutedEventArgs e)
-	{
-		e.Handled = true;
-		RequestOpenNowPlaying();
 	}
 
 	private void OnTrackInfoTapped(object sender, TappedRoutedEventArgs e)
@@ -140,12 +121,17 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 		Loc.LanguageChanged += OnLanguageChanged;
 		HookViewModel(ViewModel);
 		EnsureMiniPlayerExtraControls();
+		SubscribeVolumeEngine();
 		ApplyFloatingCapsuleLiquidGlass();
 		FluentIconFactory.UpgradeButtonsInVisualTree(this);
 		UpdateModeButtonFluentIcon();
 		UpdateTimes();
 		AttachOpenNowPlayingGesture(_trackInfoPanel ?? FindName("TrackInfoPanel") as UIElement ?? FindElementByName(this, "TrackInfoPanel"));
 		AttachOpenNowPlayingGesture(_coverBorder ?? FindName("CoverBorder") as UIElement ?? FindElementByName(this, "CoverBorder"));
+		if (_sleepDeadlineUtc.HasValue && _sleepDeadlineUtc.Value > DateTime.UtcNow)
+		{
+			_sleepTimer?.Start();
+		}
 	}
 
 	private void ApplyFloatingCapsuleLiquidGlass()
@@ -321,6 +307,8 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 	private void OnUnloaded(object sender, RoutedEventArgs e)
 	{
 		Loc.LanguageChanged -= OnLanguageChanged;
+		UnsubscribeVolumeEngine();
+		_sleepTimer?.Stop();
 		UnhookViewModel(_currentVm);
 	}
 
@@ -328,8 +316,51 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 	{
 		if (DispatcherQueue is { } dq)
 		{
-			dq.TryEnqueue(UpdateModeButtonFluentIcon);
+			dq.TryEnqueue(() =>
+			{
+				UpdateModeButtonFluentIcon();
+				if (_muteBtn != null) ToolTipService.SetToolTip(_muteBtn, Loc.T("静音 / 取消静音"));
+				if (_moreMenuButton != null) ToolTipService.SetToolTip(_moreMenuButton, Loc.T("更多"));
+				if (_moreMenuButton?.Flyout is Flyout flyout)
+				{
+					RebuildMoreFlyoutContent(flyout);
+				}
+			});
 		}
+	}
+
+	private void SubscribeVolumeEngine()
+	{
+		var engine = FurinaPlayer.Audio.AudioEngine.Instance;
+		if (ReferenceEquals(_subscribedVolumeEngine, engine)) return;
+		UnsubscribeVolumeEngine();
+		if (engine != null)
+		{
+			_subscribedVolumeEngine = engine;
+			_subscribedVolumeEngine.VolumeChanged += OnEngineVolumeChanged;
+		}
+	}
+
+	private void UnsubscribeVolumeEngine()
+	{
+		if (_subscribedVolumeEngine != null)
+		{
+			_subscribedVolumeEngine.VolumeChanged -= OnEngineVolumeChanged;
+			_subscribedVolumeEngine = null;
+		}
+	}
+
+	private void OnEngineVolumeChanged(int v)
+	{
+		DispatcherQueue?.TryEnqueue(() =>
+		{
+			if (_volumeSlider != null && (int)Math.Round(_volumeSlider.Value) != v)
+			{
+				_suppressVolumeSync = true;
+				_volumeSlider.Value = v;
+				_suppressVolumeSync = false;
+			}
+		});
 	}
 
 	private void OnDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
@@ -590,21 +621,7 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 				FurinaPlayer.Audio.AudioEngine.Instance.Volume = v;
 			}
 		};
-		if (engine != null)
-		{
-			engine.VolumeChanged += v =>
-			{
-				DispatcherQueue?.TryEnqueue(() =>
-				{
-					if (_volumeSlider != null && (int)Math.Round(_volumeSlider.Value) != v)
-					{
-						_suppressVolumeSync = true;
-						_volumeSlider.Value = v;
-						_suppressVolumeSync = false;
-					}
-				});
-			};
-		}
+		SubscribeVolumeEngine();
 		volStack.Children.Add(_volumeSlider);
 		volStack.Children.Add(_volumeText);
 
@@ -623,6 +640,19 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 		ToolTipService.SetToolTip(_moreMenuButton, Loc.T("更多"));
 
 		var flyout = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight };
+		RebuildMoreFlyoutContent(flyout);
+		_moreMenuButton.Flyout = flyout;
+		rightPanel.Children.Add(_moreMenuButton);
+	}
+
+	private void RebuildMoreFlyoutContent(Flyout flyout)
+	{
+		double curSpeed = _radiusSpeedSlider?.Value ?? 1.00;
+		double curPitch = _radiusPitchSlider?.Value ?? 0.0;
+		string curSleepText = _sleepDeadlineUtc.HasValue && _sleepDeadlineUtc.Value > DateTime.UtcNow
+			? _sleepStatusText?.Text ?? Loc.T("未开启")
+			: Loc.T("未开启");
+
 		var flyStack = new StackPanel { Spacing = 12, Width = 300, Padding = new Thickness(4) };
 
 		flyStack.Children.Add(new TextBlock
@@ -633,14 +663,14 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 		});
 
 		// Radius Speed Slider
-		var speedValTb = new TextBlock { Text = "1.00x", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+		var speedValTb = new TextBlock { Text = $"{curSpeed:F2}x", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
 		var speedHdr = new Grid();
 		speedHdr.Children.Add(new TextBlock { Text = Loc.T("播放倍速 (Radius 保调变速)"), FontSize = 12.5 });
 		speedValTb.HorizontalAlignment = HorizontalAlignment.Right;
 		speedHdr.Children.Add(speedValTb);
 		flyStack.Children.Add(speedHdr);
 
-		_radiusSpeedSlider = new Slider { Minimum = 0.50, Maximum = 2.00, StepFrequency = 0.05, Value = 1.00 };
+		_radiusSpeedSlider = new Slider { Minimum = 0.50, Maximum = 2.00, StepFrequency = 0.05, Value = curSpeed };
 		_radiusSpeedSlider.ValueChanged += (_, e) =>
 		{
 			speedValTb.Text = $"{e.NewValue:F2}x";
@@ -659,14 +689,14 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 		flyStack.Children.Add(speedChips);
 
 		// Radius Pitch Slider
-		var pitchValTb = new TextBlock { Text = "0.0 st", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+		var pitchValTb = new TextBlock { Text = $"{curPitch:+0.0;-0.0;0.0} st", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
 		var pitchHdr = new Grid();
 		pitchHdr.Children.Add(new TextBlock { Text = Loc.T("变调移调 (Radius 保速半音)"), FontSize = 12.5 });
 		pitchValTb.HorizontalAlignment = HorizontalAlignment.Right;
 		pitchHdr.Children.Add(pitchValTb);
 		flyStack.Children.Add(pitchHdr);
 
-		_radiusPitchSlider = new Slider { Minimum = -12.0, Maximum = 12.0, StepFrequency = 0.5, Value = 0.0 };
+		_radiusPitchSlider = new Slider { Minimum = -12.0, Maximum = 12.0, StepFrequency = 0.5, Value = curPitch };
 		_radiusPitchSlider.ValueChanged += (_, e) =>
 		{
 			pitchValTb.Text = $"{e.NewValue:+0.0;-0.0;0.0} st";
@@ -688,7 +718,7 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 		flyStack.Children.Add(new MenuFlyoutSeparator());
 		var sleepHdr = new Grid();
 		sleepHdr.Children.Add(new TextBlock { Text = Loc.T("自定义播放定时器 (睡眠模式)"), FontSize = 12.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-		_sleepStatusText = new TextBlock { Text = Loc.T("未开启"), FontSize = 11.5, Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Right };
+		_sleepStatusText = new TextBlock { Text = curSleepText, FontSize = 11.5, Opacity = 0.75, HorizontalAlignment = HorizontalAlignment.Right };
 		sleepHdr.Children.Add(_sleepStatusText);
 		flyStack.Children.Add(sleepHdr);
 
@@ -717,8 +747,6 @@ public sealed class MiniPlayer : UserControl, IComponentConnector
 		flyStack.Children.Add(customTimerRow);
 
 		flyout.Content = flyStack;
-		_moreMenuButton.Flyout = flyout;
-		rightPanel.Children.Add(_moreMenuButton);
 	}
 
 	private void StartSleepTimerMinutes(int minutes)

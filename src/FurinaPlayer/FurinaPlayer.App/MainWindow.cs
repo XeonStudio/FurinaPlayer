@@ -172,7 +172,6 @@ public sealed class MainWindow : Window, IComponentConnector
 		_streamingVm = streamingVm;
 		MiniPlayer.DataContext = nowPlayingVm;
 		this.MiniPlayer.NavigateToPlayingRequested += () => NavigateTo("playing");
-		FurinaPlayer.UI.Controls.MiniPlayer.OpenNowPlayingRequested += () => NavigateTo("playing");
 		Title = Loc.T("Furina player · 全格式无损音乐播放器");
 		_settingsVm.SyncLiquidGlassEngineFromSettings();
 		EnsureWallpaperLayer();
@@ -384,7 +383,7 @@ public sealed class MainWindow : Window, IComponentConnector
 				{
 					if (obj is NavigationViewItem item && item.Tag is string tag)
 					{
-						item.Content = tag switch
+						string? label = tag switch
 						{
 							"home" => Loc.T("首页"),
 							"albums" => Loc.T("专辑"),
@@ -395,13 +394,17 @@ public sealed class MainWindow : Window, IComponentConnector
 							"editor" => Loc.T("音频编辑器"),
 							"dsp" => Loc.T("效果器与DSP设置"),
 							"converter" => Loc.T("工具箱"),
-							_ => item.Content
+							_ => null
 						};
+						if (label != null)
+						{
+							SetNavItemLabel(item, label);
+						}
 					}
 				}
 				if (Nav.SettingsItem is NavigationViewItem settingsItem)
 				{
-					settingsItem.Content = Loc.T("设置");
+					SetNavItemLabel(settingsItem, Loc.T("设置"));
 				}
 				FurinaPlayer.UI.Helpers.UiLocalizer.LocalizeTree(Nav);
 				if (reloadPage)
@@ -540,22 +543,23 @@ public sealed class MainWindow : Window, IComponentConnector
 		};
 	}
 
+	private static void SetNavItemLabel(NavigationViewItem item, string label)
+	{
+		ToolTipService.SetToolTip(item, label);
+		if (item.Content is StackPanel sp)
+		{
+			var tb = sp.Children.OfType<TextBlock>().FirstOrDefault();
+			if (tb != null)
+			{
+				tb.Text = label;
+				return;
+			}
+		}
+		item.Content = label;
+	}
+
 	private static void UpgradeNavItemIcon(NavigationViewItem item, string tag, bool isPaneOpen)
 	{
-		FluentIconKind kind = tag switch
-		{
-			"home" => FluentIconKind.Home,
-			"albums" => FluentIconKind.AlbumGrid,
-			"songs" => FluentIconKind.RecentList,
-			"favorites" => FluentIconKind.MusicHero,
-			"streaming" => FluentIconKind.MusicHero,
-			"playing" => FluentIconKind.NowPlaying,
-			"editor" => FluentIconKind.AudioEditor,
-			"dsp" => FluentIconKind.DspEffects,
-			"converter" => FluentIconKind.FormatConverter,
-			"settings" => FluentIconKind.Settings,
-			_ => FluentIconKind.AppLogo
-		};
 		string label = item.Content as string ?? tag;
 		ToolTipService.SetToolTip(item, label);
 		item.Icon = isPaneOpen ? null : CreateCompactNavIcon(tag);
@@ -565,7 +569,7 @@ public sealed class MainWindow : Window, IComponentConnector
 			Spacing = 12,
 			VerticalAlignment = VerticalAlignment.Center
 		};
-		sp.Children.Add(FluentIconFactory.Create(kind, 20));
+		sp.Children.Add(FluentIconFactory.CreateOutlineNavIcon(tag, 20));
 		sp.Children.Add(new TextBlock
 		{
 			Text = label,
@@ -1267,6 +1271,40 @@ public sealed class MainWindow : Window, IComponentConnector
 			: e.SourcePageType == typeof(SettingsPage) ? "settings"
 			: "home";
 		ApplyStageGlassByTag(tag);
+		if (e.Content is SettingsPage settingsPage)
+		{
+			WireSettingsPageEvents(settingsPage);
+		}
+	}
+
+	private void WireSettingsPageEvents(SettingsPage settingsPage)
+	{
+		if (_wiredSettingsPage != null && _wiredSettingsPage.TryGetTarget(out var prevSettings) && ReferenceEquals(prevSettings, settingsPage))
+		{
+			return;
+		}
+		_wiredSettingsPage = new WeakReference<SettingsPage>(settingsPage);
+		settingsPage.ScanRequested += async (string[] folders) =>
+		{
+			foreach (string folder in folders)
+			{
+				try
+				{
+					await _homeVm.ScanFolderCommand.ExecuteAsync(folder);
+				}
+				catch (Exception ex)
+				{
+					Log("scan folder failed (" + folder + "): " + ex.Message);
+				}
+			}
+		};
+		settingsPage.SettingsSaved += async () =>
+		{
+			if (WallpaperRefreshRequested != null)
+			{
+				await WallpaperRefreshRequested();
+			}
+		};
 	}
 
 	private void ApplyStageGlassByTag(string tag)
@@ -1339,6 +1377,10 @@ public sealed class MainWindow : Window, IComponentConnector
 				}
 				break;
 			case "playing":
+				if (ContentFrame?.Content is NowPlayingPage)
+				{
+					break;
+				}
 				ContentFrame.Navigate(typeof(NowPlayingPage), _nowPlayingVm, new SuppressNavigationTransitionInfo());
 				break;
 			case "editor":
@@ -1355,24 +1397,9 @@ public sealed class MainWindow : Window, IComponentConnector
 				break;
 			case "settings":
 				ContentFrame.Navigate(typeof(SettingsPage), _settingsVm, new SuppressNavigationTransitionInfo());
-				if (ContentFrame.Content is SettingsPage settingsPage
-					&& (_wiredSettingsPage == null || !_wiredSettingsPage.TryGetTarget(out var prevSettings) || !ReferenceEquals(prevSettings, settingsPage)))
+				if (ContentFrame.Content is SettingsPage settingsPage)
 				{
-					_wiredSettingsPage = new WeakReference<SettingsPage>(settingsPage);
-					settingsPage.ScanRequested += (string[] folders) =>
-					{
-						foreach (string parameter in folders)
-						{
-							_homeVm.ScanFolderCommand.ExecuteAsync(parameter);
-						}
-					};
-					settingsPage.SettingsSaved += async () =>
-					{
-						if (WallpaperRefreshRequested != null)
-						{
-							await WallpaperRefreshRequested();
-						}
-					};
+					WireSettingsPageEvents(settingsPage);
 				}
 				break;
 			}
@@ -1483,6 +1510,10 @@ public sealed class MainWindow : Window, IComponentConnector
 				}
 				break;
 			case "playing":
+				if (ContentFrame?.Content is NowPlayingPage)
+				{
+					break;
+				}
 				ContentFrame.Navigate(typeof(NowPlayingPage), _nowPlayingVm, new SuppressNavigationTransitionInfo());
 				break;
 			case "editor":
@@ -1682,26 +1713,56 @@ public sealed class MainWindow : Window, IComponentConnector
 				using var codec = SKCodec.Create(stream);
 				if (codec != null)
 				{
+					var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+					var frameInfos = codec.FrameInfo;
 					int count = Math.Max(1, Math.Min(codec.FrameCount, 240));
-					var info = codec.Info;
 					float scale = (maxW > 0 && info.Width > maxW) ? (float)maxW / info.Width : 1f;
 					int dstW = Math.Max(1, (int)Math.Round(info.Width * scale));
 					int dstH = Math.Max(1, (int)Math.Round(info.Height * scale));
-					for (int i = 0; i < count; i++)
+					var fullFrames = new List<SKBitmap>(count);
+					try
 					{
-						var bmp = new SKBitmap(dstW, dstH, SKColorType.Bgra8888, SKAlphaType.Premul);
-						var opts = new SKCodecOptions(i);
+						for (int i = 0; i < count; i++)
+						{
+							var full = new SKBitmap(info);
+							int requiredFrame = (frameInfos != null && i < frameInfos.Length) ? frameInfos[i].RequiredFrame : -1;
+							if (requiredFrame >= 0 && requiredFrame < fullFrames.Count)
+							{
+								using var compCanvas = new SKCanvas(full);
+								compCanvas.Clear(SKColors.Transparent);
+								compCanvas.DrawBitmap(fullFrames[requiredFrame], 0, 0);
+							}
+							var opts = new SKCodecOptions(i, requiredFrame);
+							var res = codec.GetPixels(info, full.GetPixels(), opts);
+							if (res == SKCodecResult.Success || res == SKCodecResult.IncompleteInput)
+							{
+								fullFrames.Add(full);
+							}
+							else
+							{
+								full.Dispose();
+							}
+						}
+						foreach (var full in fullFrames)
+						{
+							if (scale < 1f)
+							{
+								var scaled = new SKBitmap(dstW, dstH, SKColorType.Bgra8888, SKAlphaType.Premul);
+								full.ScalePixels(scaled, SKFilterQuality.Medium);
+								_dynGifFrames.Add(scaled);
+							}
+							else
+							{
+								_dynGifFrames.Add(full);
+							}
+						}
+					}
+					finally
+					{
 						if (scale < 1f)
 						{
-							using var full = new SKBitmap(info.Width, info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-							codec.GetPixels(full.Info, full.GetPixels(), opts);
-							full.ScalePixels(bmp, SKFilterQuality.Medium);
+							foreach (var full in fullFrames) full.Dispose();
 						}
-						else
-						{
-							codec.GetPixels(bmp.Info, bmp.GetPixels(), opts);
-						}
-						_dynGifFrames.Add(bmp);
 					}
 				}
 				_dynGifFrameIndex = 0;
@@ -1937,6 +1998,11 @@ public sealed class MainWindow : Window, IComponentConnector
 
 	private void UpdateKeepAwake()
 	{
+		if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
+		{
+			DispatcherQueue.TryEnqueue(UpdateKeepAwake);
+			return;
+		}
 		try
 		{
 			bool preventSleep = _settingsVm.Settings.PreventSystemSleep;

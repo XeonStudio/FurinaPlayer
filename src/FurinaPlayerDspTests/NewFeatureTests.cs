@@ -3423,6 +3423,499 @@ public static class NewFeatureTests
 		}
 	}
 
+	public static void TestPlaybackClockRecoveryFromStaleHighPosition(Action<bool, string> check)
+	{
+		Console.WriteLine("\n--- Testing PlaybackClock Recovery From Stale High Position ---");
+		var clock = new FurinaPlayer.Audio.Core.PlaybackClock();
+		TimeSpan baseline = clock.Guard(TimeSpan.FromSeconds(225.0), seekPending: false);
+		check(Math.Abs(baseline.TotalSeconds - 225.0) < 0.01,
+			$"PlaybackClock baseline initialized at {baseline.TotalSeconds:F2}s");
+
+		TimeSpan blip1 = clock.Guard(TimeSpan.Zero, seekPending: false);
+		TimeSpan blip2 = clock.Guard(TimeSpan.Zero, seekPending: false);
+		check(blip1 >= TimeSpan.FromSeconds(224.9) && blip2 >= TimeSpan.FromSeconds(224.9),
+			$"PlaybackClock absorbs isolated backward blips ({blip1.TotalSeconds:F2}s, {blip2.TotalSeconds:F2}s)");
+
+		TimeSpan recovered = TimeSpan.Zero;
+		for (int i = 1; i <= 6; i++)
+		{
+			recovered = clock.Guard(TimeSpan.FromMilliseconds(i * 100), seekPending: false);
+		}
+		check(recovered < TimeSpan.FromSeconds(2.0) && recovered >= TimeSpan.FromSeconds(0.5),
+			$"PlaybackClock recovered from stale 225s baseline to advancing track position ({recovered.TotalSeconds:F2}s)");
+	}
+
+	public static void TestAudioSessionStreamingSwitchResetsPosition(Action<bool, string> check)
+	{
+		Console.WriteLine("\n--- Testing AudioSession Streaming Switch Position Reset ---");
+		string trackAPath = Path.Combine(Path.GetTempPath(), $"fp_stream_sw_a_{Guid.NewGuid():N}.wav");
+		string trackBPath = Path.Combine(Path.GetTempPath(), $"fp_stream_sw_b_{Guid.NewGuid():N}.wav");
+		string? cachedBPath = null;
+		System.Net.HttpListener? listener = null;
+		try
+		{
+			WriteSyntheticStereoWav(trackAPath, 44100, 6.0, 440.0, 440.0, 0.2);
+			WriteSyntheticStereoWav(trackBPath, 44100, 6.0, 523.25, 523.25, 0.2);
+			byte[] trackBBytes = File.ReadAllBytes(trackBPath);
+
+			var tcp = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+			tcp.Start();
+			int port = ((System.Net.IPEndPoint)tcp.LocalEndpoint).Port;
+			tcp.Stop();
+
+			string urlPath = $"stream_track_b_{Guid.NewGuid():N}.wav";
+			string prefix = $"http://127.0.0.1:{port}/";
+			string streamUrl = prefix + urlPath;
+
+			listener = new System.Net.HttpListener();
+			listener.Prefixes.Add(prefix);
+			listener.Start();
+
+			var serverCts = new CancellationTokenSource();
+			var serverTask = System.Threading.Tasks.Task.Run(async () =>
+			{
+				try
+				{
+					while (!serverCts.IsCancellationRequested)
+					{
+						var ctx = await listener.GetContextAsync().ConfigureAwait(false);
+						_ = System.Threading.Tasks.Task.Run(async () =>
+						{
+							try
+							{
+								await System.Threading.Tasks.Task.Delay(400, serverCts.Token).ConfigureAwait(false);
+								ctx.Response.StatusCode = 200;
+								ctx.Response.ContentType = "audio/wav";
+								ctx.Response.ContentLength64 = trackBBytes.Length;
+								await ctx.Response.OutputStream.WriteAsync(trackBBytes, 0, trackBBytes.Length, serverCts.Token).ConfigureAwait(false);
+								ctx.Response.OutputStream.Close();
+							}
+							catch
+							{
+								try { ctx.Response.Abort(); } catch { }
+							}
+						});
+					}
+				}
+				catch
+				{
+				}
+			});
+
+			try
+			{
+				using var engine = new AudioEngine();
+				AudioSession session = engine.Session;
+				session.Volume = 0;
+
+				var trackA = new Track
+				{
+					Id = 98001,
+					FilePath = trackAPath,
+					Title = "TrackA",
+					Artist = "Test",
+					DurationMilliseconds = 6000
+				};
+				var streamingTrackB = new Track
+				{
+					Id = -98002,
+					FilePath = streamUrl,
+					Title = "StreamingTrackB",
+					Artist = "Test",
+					Genre = "Online",
+					DurationMilliseconds = 6000
+				};
+
+				session.SetQueue(new[] { trackA, streamingTrackB }, 0);
+				session.PlayTrack(trackA);
+				Thread.Sleep(150);
+				session.Seek(TimeSpan.FromSeconds(4.5));
+				Thread.Sleep(120);
+				check(session.Position >= TimeSpan.FromSeconds(4.0),
+					$"TrackA reached seek position before Stop ({session.Position.TotalSeconds:F2}s)");
+
+				session.Stop();
+				Thread.Sleep(40);
+				check(session.Position == TimeSpan.Zero,
+					$"AudioSession.Stop() immediately resets Position to 00:00 (actual: {session.Position.TotalSeconds:F2}s)");
+
+				session.PlayTrack(trackA);
+				Thread.Sleep(150);
+				session.Seek(TimeSpan.FromSeconds(4.5));
+				Thread.Sleep(120);
+
+				int stopPolling = 0;
+				var pollTask = System.Threading.Tasks.Task.Run(() =>
+				{
+					while (Volatile.Read(ref stopPolling) == 0)
+					{
+						_ = session.Position;
+						Thread.Sleep(15);
+					}
+				});
+
+				try
+				{
+					var switchTask = engine.PlayTrackAsync(streamingTrackB);
+					var deadline = Environment.TickCount64 + 10000;
+					while (Environment.TickCount64 < deadline)
+					{
+						if (session.CurrentTrack?.Id == streamingTrackB.Id && session.State == PlaybackState.Playing)
+						{
+							break;
+						}
+						Thread.Sleep(25);
+					}
+					switchTask.Wait(TimeSpan.FromSeconds(10));
+					Thread.Sleep(300);
+				}
+				finally
+				{
+					Volatile.Write(ref stopPolling, 1);
+					pollTask.Wait(1000);
+				}
+
+				if (!string.Equals(streamingTrackB.FilePath, streamUrl, StringComparison.OrdinalIgnoreCase) &&
+					File.Exists(streamingTrackB.FilePath))
+				{
+					cachedBPath = streamingTrackB.FilePath;
+				}
+
+				check(session.State == PlaybackState.Playing && session.CurrentTrack?.Id == streamingTrackB.Id,
+					$"Switched to streaming trackB and playing (state={session.State}, id={session.CurrentTrack?.Id})");
+
+				TimeSpan pos1 = session.Position;
+				check(pos1 < TimeSpan.FromSeconds(2.5),
+					$"Streaming trackB Position reset instead of sticking at TrackA 4.5s ({pos1.TotalSeconds:F2}s)");
+
+				Thread.Sleep(250);
+				TimeSpan pos2 = session.Position;
+				check(pos2 >= TimeSpan.FromSeconds(0.1) && pos2 < TimeSpan.FromSeconds(3.0) && pos2 >= pos1,
+					$"Streaming trackB Position advances normally ({pos1.TotalSeconds:F2}s -> {pos2.TotalSeconds:F2}s)");
+
+				// Now exercise the direct AudioSession.PlayTrack path (as called by OnTrackEnded / Next)
+				// so StreamAudioCache downloads inside OpenCurrent() while UI timer polls Position.
+				string urlPathC = $"stream_track_c_{Guid.NewGuid():N}.wav";
+				string streamUrlC = prefix + urlPathC;
+				var streamingTrackC = new Track
+				{
+					Id = -98003,
+					FilePath = streamUrlC,
+					Title = "StreamingTrackC",
+					Artist = "Test",
+					Genre = "Online",
+					DurationMilliseconds = 6000
+				};
+				session.PlayTrack(trackA);
+				Thread.Sleep(150);
+				session.Seek(TimeSpan.FromSeconds(4.5));
+				Thread.Sleep(120);
+
+				int stopPollingC = 0;
+				var pollTaskC = System.Threading.Tasks.Task.Run(() =>
+				{
+					while (Volatile.Read(ref stopPollingC) == 0)
+					{
+						_ = session.Position;
+						Thread.Sleep(15);
+					}
+				});
+				try
+				{
+					session.PlayTrack(streamingTrackC);
+					Thread.Sleep(300);
+				}
+				finally
+				{
+					Volatile.Write(ref stopPollingC, 1);
+					pollTaskC.Wait(1000);
+				}
+				if (!string.Equals(streamingTrackC.FilePath, streamUrlC, StringComparison.OrdinalIgnoreCase) &&
+					File.Exists(streamingTrackC.FilePath))
+				{
+					try { File.Delete(streamingTrackC.FilePath); } catch { }
+				}
+				TimeSpan posC = session.Position;
+				check(session.State == PlaybackState.Playing && session.CurrentTrack?.Id == streamingTrackC.Id && posC < TimeSpan.FromSeconds(2.5),
+					$"Direct session.PlayTrack streaming switch reset Position instead of poisoning to TrackA 4.5s (state={session.State}, pos={posC.TotalSeconds:F2}s)");
+
+				session.Stop();
+			}
+			finally
+			{
+				serverCts.Cancel();
+				try { listener.Stop(); } catch { }
+				try { listener.Close(); } catch { }
+				try { serverTask.Wait(500); } catch { }
+				serverCts.Dispose();
+			}
+		}
+		finally
+		{
+			try { listener?.Stop(); } catch { }
+			try { listener?.Close(); } catch { }
+			try { if (File.Exists(trackAPath)) File.Delete(trackAPath); } catch { }
+			try { if (File.Exists(trackBPath)) File.Delete(trackBPath); } catch { }
+			try { if (!string.IsNullOrEmpty(cachedBPath) && File.Exists(cachedBPath)) File.Delete(cachedBPath); } catch { }
+		}
+	}
+
+	public static void TestStreamingPlaylistUrlParsingAndImportFlow(Action<bool, string> check)
+	{
+		Console.WriteLine("\n--- Testing Streaming Playlist URL Parsing, Filtering & Import Persistence ---");
+		string p; long id; string extId;
+
+		bool okNe1 = FurinaPlayer.Core.Services.StreamingService.TryParsePlaylistUrl(
+			"https://music.163.com/#/playlist?id=987654321", out p, out id, out extId);
+		check(okNe1 && p == "网易云音乐" && id == 987654321, $"Parsed NetEase hash playlist URL ({p}, {id})");
+
+		bool okNe2 = FurinaPlayer.Core.Services.StreamingService.TryParsePlaylistUrl(
+			"分享测试用户创建的歌单 https://y.music.163.com/m/playlist?id=123456789&userid=42（来自网易云音乐）", out p, out id, out extId);
+		check(okNe2 && p == "网易云音乐" && id == 123456789, $"Parsed NetEase share text URL ({p}, {id})");
+
+		bool okQq1 = FurinaPlayer.Core.Services.StreamingService.TryParsePlaylistUrl(
+			"https://y.qq.com/n/ryqq/playlist/8877665544", out p, out id, out extId);
+		check(okQq1 && p == "QQ 音乐" && id == 8877665544, $"Parsed QQ Music ryqq playlist URL ({p}, {id})");
+
+		bool okQq2 = FurinaPlayer.Core.Services.StreamingService.TryParsePlaylistUrl(
+			"https://i.y.qq.com/n2/m/share/details/taoge.html?id=1122334455", out p, out id, out extId);
+		check(okQq2 && p == "QQ 音乐" && id == 1122334455, $"Parsed QQ Music taoge URL ({p}, {id})");
+
+		bool okSp1 = FurinaPlayer.Core.Services.StreamingService.TryParsePlaylistUrl(
+			"https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc123", out p, out id, out extId);
+		check(okSp1 && p == "Spotify" && extId == "37i9dQZF1DXcBWIGoYBM5M", $"Parsed Spotify web playlist URL ({p}, {extId})");
+
+		bool okSp2 = FurinaPlayer.Core.Services.StreamingService.TryParsePlaylistUrl(
+			"spotify:playlist:5v3xY8zAbCdEfGhIjKlMnO", out p, out id, out extId);
+		check(okSp2 && p == "Spotify" && extId == "5v3xY8zAbCdEfGhIjKlMnO", $"Parsed Spotify URI ({p}, {extId})");
+
+		string neJson = @"{""playlist"":[
+			{""id"":101,""name"":""My Own Playlist"",""subscribed"":false,""trackCount"":12,""creator"":{""userId"":777,""nickname"":""Alice""}},
+			{""id"":102,""name"":""Subscribed Playlist"",""subscribed"":true,""trackCount"":25,""creator"":{""userId"":999,""nickname"":""Bob""}}
+		]}";
+		var neParsed = FurinaPlayer.Core.Services.StreamingService.ParseNeteaseUserPlaylistsJson(neJson, 777);
+		check(neParsed.Count == 2 && neParsed[0].IsUserCreatedPlaylist && !neParsed[1].IsUserCreatedPlaylist,
+			"ParseNeteaseUserPlaylistsJson distinguishes created vs subscribed playlists");
+
+		string qqJson = @"{""data"":{""cdlist"":[{""tid"":""7654321"",""diss_name"":""QQ My Mix"",""song_cnt"":8}]}}";
+		var qqParsed = FurinaPlayer.Core.Services.StreamingService.ParseQqUserPlaylistsJson(qqJson);
+		check(qqParsed.Count == 1 && qqParsed[0].Id == 7654321 && qqParsed[0].IsUserCreatedPlaylist,
+			"ParseQqUserPlaylistsJson handles string tid and marks IsUserCreatedPlaylist");
+
+		var qqNullRes = FurinaPlayer.Core.Services.StreamingService.ParseQqUserPlaylistsJson(@"{""data"":null}");
+		check(qqNullRes.Count == 0, "ParseQqUserPlaylistsJson safely handles null data object");
+
+		string spJson = @"{""items"":[
+			{""id"":""pl_own"",""name"":""My Spotify"",""owner"":{""id"":""user_1"",""display_name"":""Alice""},""tracks"":{""total"":5}},
+			{""id"":""pl_other"",""name"":""Other Spotify"",""owner"":{""id"":""user_2"",""display_name"":""Bob""},""tracks"":{""total"":10}}
+		]}";
+		var spCreatedOnly = FurinaPlayer.Core.Services.StreamingService.ParseSpotifyUserPlaylistsJson(spJson, "user_1", createdOnly: true);
+		check(spCreatedOnly.Count == 1 && spCreatedOnly[0].ExternalId == "pl_own" && spCreatedOnly[0].IsUserCreatedPlaylist,
+			"ParseSpotifyUserPlaylistsJson filters createdOnly playlists accurately");
+
+		string tmpSettings = Path.Combine(Path.GetTempPath(), $"fp_imported_pl_{Guid.NewGuid():N}.json");
+		try
+		{
+			var svc1 = new FurinaPlayer.Core.Services.SettingsService(tmpSettings);
+			svc1.Update(s =>
+			{
+				s.ImportedStreamingPlaylists = new List<ImportedStreamingPlaylist>
+				{
+					new ImportedStreamingPlaylist
+					{
+						Key = "网易云音乐:101",
+						PlaylistId = 101,
+						Platform = "网易云音乐",
+						Name = "My Own Playlist",
+						Creator = "Alice",
+						IsUserCreated = true,
+						Tracks = new List<ImportedStreamingTrack>
+						{
+							new ImportedStreamingTrack { Id = 5001, Title = "Song 1", Artist = "Artist 1", StreamUrl = "http://music.163.com/song/media/outer/url?id=5001.mp3", DurationMilliseconds = 180000 }
+						}
+					}
+				};
+			});
+			var svc2 = new FurinaPlayer.Core.Services.SettingsService(tmpSettings);
+			var loaded = svc2.Load().ImportedStreamingPlaylists;
+			check(loaded != null && loaded.Count == 1 && loaded[0].Tracks.Count == 1 && loaded[0].Tracks[0].Id == 5001,
+				"AppSettings.ImportedStreamingPlaylists round-trips cleanly via SettingsService");
+		}
+		finally
+		{
+			try { if (File.Exists(tmpSettings)) File.Delete(tmpSettings); } catch { }
+		}
+	}
+
+	public static void TestSystematicAuditBugFixes(Action<bool, string> check)
+	{
+		Console.WriteLine("\n--- Testing Systematic Audit Bug Fixes ---");
+
+		// 1. AudioSession Volume=0 mute stays 0 (not coerced to 80)
+		string muteWav = Path.Combine(Path.GetTempPath(), $"fp_mute_{Guid.NewGuid():N}.wav");
+		try
+		{
+			WriteSyntheticStereoWav(muteWav, 44100, 3.0, 440.0, 440.0, 0.25);
+			using var engine = new AudioEngine();
+			var session = engine.Session;
+			session.Volume = 0;
+			var tr = new Track { Id = 99101, FilePath = muteWav, Title = "MuteTest", DurationMilliseconds = 3000 };
+			session.SetQueue(new[] { tr }, 0);
+			session.PlayTrack(tr);
+			Thread.Sleep(100);
+			var backendProp = typeof(AudioSession).GetProperty("CurrentBackend",
+				System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+			object? backendObj = backendProp?.GetValue(session);
+			var volProp = backendObj?.GetType().GetProperty("Volume");
+			int backendVol = volProp != null && backendObj != null ? (int)volProp.GetValue(backendObj)! : -1;
+			check(session.Volume == 0 && backendVol == 0,
+				$"AudioSession mute keeps backend volume at 0 (session={session.Volume}, backend={backendVol})");
+			session.Stop();
+		}
+		finally
+		{
+			try { if (File.Exists(muteWav)) File.Delete(muteWav); } catch { }
+		}
+
+		// 2. AudioFormatDetector detects Ogg+OpusHead (.opus) and offset-4 ftyp (.m4a)
+		string opusTmp = Path.Combine(Path.GetTempPath(), $"fp_fmt_{Guid.NewGuid():N}.opus");
+		string m4aTmp = Path.Combine(Path.GetTempPath(), $"fp_fmt_{Guid.NewGuid():N}.m4a");
+		try
+		{
+			byte[] opusBytes = new byte[40];
+			System.Text.Encoding.ASCII.GetBytes("OggS").CopyTo(opusBytes, 0);
+			System.Text.Encoding.ASCII.GetBytes("OpusHead").CopyTo(opusBytes, 28);
+			File.WriteAllBytes(opusTmp, opusBytes);
+			var opusFmt = FurinaPlayer.Core.Helpers.AudioFormatDetector.Detect(opusTmp);
+			check(opusFmt == FurinaPlayer.Core.Models.AudioFormat.Opus,
+				$"AudioFormatDetector identifies Ogg+OpusHead as Opus (actual={opusFmt})");
+
+			byte[] m4aBytes = new byte[16];
+			m4aBytes[3] = 0x18;
+			System.Text.Encoding.ASCII.GetBytes("ftypM4A ").CopyTo(m4aBytes, 4);
+			File.WriteAllBytes(m4aTmp, m4aBytes);
+			var m4aFmt = FurinaPlayer.Core.Helpers.AudioFormatDetector.Detect(m4aTmp);
+			check(m4aFmt == FurinaPlayer.Core.Models.AudioFormat.M4a,
+				$"AudioFormatDetector identifies offset-4 ftyp as M4a (actual={m4aFmt})");
+		}
+		finally
+		{
+			try { if (File.Exists(opusTmp)) File.Delete(opusTmp); } catch { }
+			try { if (File.Exists(m4aTmp)) File.Delete(m4aTmp); } catch { }
+		}
+
+		// 3. QQMusicAuthHelper.ExtractNumericUin skips placeholder zeros
+		var qqCookies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+		{
+			["uin"] = "o000000000",
+			["p_uin"] = "o123456789"
+		};
+		string extractedUin = FurinaPlayer.Core.Services.QQMusicAuthHelper.ExtractNumericUin(qqCookies);
+		check(extractedUin == "123456789",
+			$"QQMusicAuthHelper.ExtractNumericUin skips uin=o000000000 and returns p_uin (actual='{extractedUin}')");
+
+		// 4. CrashReporter.MiniDumpExceptionInformation has Pack = 4 layout on x64
+		var dumpInfoType = typeof(FurinaPlayer.Core.Services.CrashReporter).GetNestedType(
+			"MiniDumpExceptionInformation", System.Reflection.BindingFlags.NonPublic);
+		int excPtrOffset = dumpInfoType != null
+			? (int)System.Runtime.InteropServices.Marshal.OffsetOf(dumpInfoType, "ExceptionPointers")
+			: -1;
+		check(excPtrOffset == 4,
+			$"CrashReporter.MiniDumpExceptionInformation.ExceptionPointers offset is 4 (actual={excPtrOffset})");
+
+		// 5. FlacSanitizingStream marks previous metadata block as last (0x80) when stripping trailing oversized PICTURE
+		string flacTmp = Path.Combine(Path.GetTempPath(), $"fp_flac_san_{Guid.NewGuid():N}.flac");
+		try
+		{
+			using (var fs = File.Create(flacTmp))
+			{
+				fs.Write(System.Text.Encoding.ASCII.GetBytes("fLaC"));
+				// Block 0: STREAMINFO (type=0, isLast=false, len=34)
+				fs.Write(new byte[] { 0x00, 0x00, 0x00, 34 });
+				fs.Write(new byte[34]);
+				// Block 1: trailing oversized PICTURE (type=6, isLast=true => 0x86, len=600000)
+				int picLen = 600000;
+				fs.Write(new byte[] { 0x86, (byte)((picLen >> 16) & 0xFF), (byte)((picLen >> 8) & 0xFF), (byte)(picLen & 0xFF) });
+				fs.Write(new byte[picLen]);
+				// Audio frame sync marker
+				fs.Write(new byte[] { 0xFF, 0xF8, 0x69, 0x00 });
+			}
+			using var san = new FlacSanitizingStream(flacTmp);
+			byte[] hdr = new byte[42];
+			int read = san.Read(hdr, 0, hdr.Length);
+			check(read == 42 && (hdr[4] & 0x80) == 0x80,
+				$"FlacSanitizingStream sets 0x80 last-block bit on retained STREAMINFO (hdr[4]=0x{hdr[4]:X2})");
+		}
+		finally
+		{
+			try { if (File.Exists(flacTmp)) File.Delete(flacTmp); } catch { }
+		}
+
+		// 6. LyricService preserves plain lyrics via ParsePlainLyrics
+		var parsePlain = typeof(FurinaPlayer.Core.Services.LyricService).GetMethod(
+			"ParsePlainLyrics", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+		var plainDoc = parsePlain?.Invoke(null, new object[] { "Line one\nLine two\n\nLine three" }) as LyricDocument;
+		check(plainDoc != null && plainDoc.Lines.Count == 3,
+			$"LyricService.ParsePlainLyrics preserves non-empty lines (count={plainDoc?.Lines.Count ?? -1})");
+
+		// 7. FurinaPlayerConvolutionProcessor.LoadWavFile parses WAVE_FORMAT_EXTENSIBLE (0xFFFE) WAV IR
+		string irTmp = Path.Combine(Path.GetTempPath(), $"fp_ir_ext_{Guid.NewGuid():N}.wav");
+		try
+		{
+			using (var fs = File.Create(irTmp))
+			using (var bw = new BinaryWriter(fs))
+			{
+				int sampleCount = 64;
+				int dataBytes = sampleCount * 4; // 1ch 32-bit float
+				int fmtChunkSize = 40; // WAVEFORMATEXTENSIBLE
+				int riffSize = 4 + (8 + fmtChunkSize) + (8 + dataBytes);
+				bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+				bw.Write(riffSize);
+				bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
+				bw.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
+				bw.Write(fmtChunkSize);
+				bw.Write((short)unchecked((short)0xFFFE)); // WAVE_FORMAT_EXTENSIBLE
+				bw.Write((short)1); // channels
+				bw.Write(48000); // sampleRate
+				bw.Write(48000 * 4); // byteRate
+				bw.Write((short)4); // blockAlign
+				bw.Write((short)32); // bitsPerSample
+				bw.Write((short)22); // cbSize
+				bw.Write((short)32); // validBitsPerSample
+				bw.Write(4); // channelMask (FC)
+				// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = {00000003-0000-0010-8000-00aa00389b71}
+				bw.Write(new Guid("00000003-0000-0010-8000-00aa00389b71").ToByteArray());
+				bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+				bw.Write(dataBytes);
+				bw.Write(1.0f); // Dirac impulse
+				for (int i = 1; i < sampleCount; i++) bw.Write(0.0f);
+			}
+			var conv = new FurinaPlayerConvolutionProcessor();
+			conv.Prepare(48000.0);
+			bool loadedIr = conv.LoadWavFile(irTmp);
+			check(loadedIr, "FurinaPlayerConvolutionProcessor.LoadWavFile parses WAVE_FORMAT_EXTENSIBLE IR cleanly");
+		}
+		finally
+		{
+			try { if (File.Exists(irTmp)) File.Delete(irTmp); } catch { }
+		}
+
+		// 8. NetEase Search API returns > 1 real results across all 4 types (no -462 single mock fallback)
+		var streamSvc = new FurinaPlayer.Core.Services.StreamingService();
+		foreach (var (sType, label) in new[] { (1, "songs"), (10, "albums"), (100, "artists"), (1000, "playlists") })
+		{
+			var items = streamSvc.SearchOnlineTracksAsync("hoyomix", offset: 0, limit: 10, searchType: sType, platform: "网易云音乐").GetAwaiter().GetResult();
+			check(items.Count > 1,
+				$"NetEase SearchOnlineTracksAsync({label}) returned {items.Count} real results (> 1, no -462 mock fallback)");
+		}
+
+		// 9. LyricService.SearchOnlineWithFallbackAsync resolves real lyrics (NetEase v1/search/get + lrclib fallback)
+		var lyrSvc = new FurinaPlayer.Core.Services.LyricService();
+		var lyrDoc = lyrSvc.SearchOnlineWithFallbackAsync("La vaguelette", "HOYO-MiX").GetAwaiter().GetResult();
+		check(lyrDoc != null && lyrDoc.Lines.Count > 0,
+			$"LyricService.SearchOnlineWithFallbackAsync returned {lyrDoc?.Lines.Count ?? 0} lines (source={lyrDoc?.Source ?? "null"})");
+	}
+
 	private sealed class SineSampleProvider : NAudio.Wave.ISampleProvider
 	{
 		private readonly float _freqHz;

@@ -10,7 +10,7 @@ Lossless аудиоплеер для Windows на базе WinUI 3 и .NET 8 с 
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
-[![Version](https://img.shields.io/badge/Release-v1.36.01.0002.1215-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
+[![Version](https://img.shields.io/badge/Release-v1.37.04.0012.1223-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-22C55E?style=flat-square)](../LICENSE)
 
 </div>
@@ -50,7 +50,7 @@ Lossless аудиоплеер для Windows на базе WinUI 3 и .NET 8 с 
 
 В плеере также предусмотрен компактный настольный питомец (6 прозрачных персонажей 360x320 с выбором шрифта и пузырями текста песен) и полная локализация на 8 языков.
 
-1. Скачайте `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip` со страницы [Releases](https://github.com/XeonStudio/FurinaPlayer/releases), распакуйте и запустите `FurinaPlayer.exe` (среда .NET 8 и LibVLC уже включены).
+1. Скачайте `FurinaPlayer-v1.37.04.0012.1223-win-x64.zip` со страницы [Releases](https://github.com/XeonStudio/FurinaPlayer/releases), распакуйте и запустите `FurinaPlayer.exe` (среда .NET 8 и LibVLC уже включены).
 2. Системные требования: Windows 10 1809 (Build 17763) или Windows 11, x64.
 
 ```powershell

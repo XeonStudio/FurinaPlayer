@@ -96,6 +96,62 @@ public class StreamingViewModel : ObservableObject
 	}
 
 	public event Action? AccountStateChanged;
+	public event Action? ImportedPlaylistsChanged;
+
+	private string playlistScopeMode = "created";
+	public string PlaylistScopeMode
+	{
+		get => playlistScopeMode;
+		set
+		{
+			string normalized = value switch
+			{
+				"all" => "all",
+				"imported" => "imported",
+				_ => "created"
+			};
+			if (playlistScopeMode != normalized)
+			{
+				playlistScopeMode = normalized;
+				OnPropertyChanged(nameof(PlaylistScopeMode));
+			}
+		}
+	}
+
+	public ObservableCollection<ImportedStreamingPlaylist> ImportedPlaylists { get; } = new();
+
+	private bool isCurrentPlaylistImported;
+	public bool IsCurrentPlaylistImported
+	{
+		get => isCurrentPlaylistImported;
+		private set
+		{
+			if (isCurrentPlaylistImported != value)
+			{
+				isCurrentPlaylistImported = value;
+				OnPropertyChanged(nameof(IsCurrentPlaylistImported));
+			}
+		}
+	}
+
+	public static string BuildImportedPlaylistKey(string? platform, long playlistId, string? externalId)
+	{
+		string plat = (platform ?? string.Empty).Trim();
+		string idPart = !string.IsNullOrWhiteSpace(externalId) ? externalId.Trim() : playlistId.ToString();
+		return $"{plat}:{idPart}";
+	}
+
+	public bool IsPlaylistImported(StreamingItemViewModel? item)
+	{
+		if (item == null) return false;
+		string key = BuildImportedPlaylistKey(item.RawInfo.Source, item.Id, item.RawInfo.ExternalId);
+		return ImportedPlaylists.Any(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+	}
+
+	private void RefreshIsCurrentPlaylistImported()
+	{
+		IsCurrentPlaylistImported = CurrentPlaylistItem != null && IsPlaylistImported(CurrentPlaylistItem);
+	}
 
 	public bool IsNeteaseLoggedIn => _streamingService.CurrentNeteaseAccount.IsLoggedIn;
 	public string NeteaseNickname => _streamingService.CurrentNeteaseAccount.Nickname;
@@ -407,6 +463,7 @@ public class StreamingViewModel : ObservableObject
 			{
 				currentPlaylistItem = value;
 				OnPropertyChanged(nameof(CurrentPlaylistItem));
+				RefreshIsCurrentPlaylistImported();
 			}
 		}
 	}
@@ -481,6 +538,7 @@ public class StreamingViewModel : ObservableObject
 
 		InitPlatforms();
 		LoadRecentSearchesFromSettings();
+		LoadImportedPlaylistsFromSettings();
 
 		_ = Task.Run(async () => await SearchAsync(SearchQuery, isNew: true, recordHistory: false));
 	}
@@ -716,6 +774,12 @@ public class StreamingViewModel : ObservableObject
 			return;
 		}
 
+		if (isNew && (StreamingService.TryParsePlaylistUrl(q, out _, out _, out _) || StreamingService.IsShortPlaylistUrl(q)))
+		{
+			await LoadPlaylistFromUrlAsync(q);
+			return;
+		}
+
 		int requestSeq = Interlocked.Increment(ref _searchRequestSeq);
 		string targetTab = SelectedTab;
 		string targetPlatform = SelectedPlatform;
@@ -789,7 +853,7 @@ public class StreamingViewModel : ObservableObject
 						Title = item.Title,
 						ArtistAndAlbum = $"{item.Artist} / {item.Album}",
 						CoverUrl = item.CoverUrl,
-						SourceAndQuality = item.Quality,
+						SourceAndQuality = Loc.T(item.Quality),
 						DurationText = item.Duration.TotalSeconds > 0 ? item.Duration.ToString("m\\:ss") : "--:--",
 						RawInfo = item
 					});
@@ -827,16 +891,8 @@ public class StreamingViewModel : ObservableObject
 	private int _playRequestSeq;
 	private CancellationTokenSource? _playRequestCts;
 
-	public async Task PlayTrackAsync(StreamingItemViewModel? item)
+	private async Task<(StreamingItemViewModel Item, Track Track)?> PrepareTrackForPlaybackAsync(StreamingItemViewModel item, int requestSeq, CancellationToken ct)
 	{
-		if (item == null) return;
-
-		int requestSeq = Interlocked.Increment(ref _playRequestSeq);
-		CancellationTokenSource cts = new CancellationTokenSource();
-		CancellationTokenSource? prevCts = Interlocked.Exchange(ref _playRequestCts, cts);
-		try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
-		CancellationToken ct = cts.Token;
-
 		// 1. 若用户点击非单曲项（专辑/艺人/歌单），自动解析其首曲；杜绝直接送入解码器
 		if (StreamingService.IsCollectionItem(item.RawInfo))
 		{
@@ -844,59 +900,60 @@ public class StreamingViewModel : ObservableObject
 			try
 			{
 				var firstTrack = await _streamingService.ResolveCollectionFirstTrackAsync(item.RawInfo);
-				if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return;
+				if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return null;
 				if (firstTrack != null && !StreamingService.IsCollectionItem(firstTrack))
 				{
 					StatusMessage = Loc.F("已自动解析《{0}》首曲：《{1}》，准备播放...", item.Title, firstTrack.Title);
-					item = new StreamingItemViewModel
-					{
-						DisplayIndex = item.DisplayIndex,
-						Id = firstTrack.Id,
-						Title = firstTrack.Title,
-						ArtistAndAlbum = $"{firstTrack.Artist} / {firstTrack.Album}",
-						CoverUrl = firstTrack.CoverUrl ?? item.CoverUrl,
-						SourceAndQuality = firstTrack.Quality,
-						DurationText = firstTrack.Duration.TotalSeconds > 0 ? firstTrack.Duration.ToString("m\\:ss") : "--:--",
-						RawInfo = firstTrack
-					};
+					item = MapToItemViewModel(firstTrack, item.DisplayIndex, item.CoverUrl);
 				}
 				else
 				{
 					StatusMessage = Loc.F("提示：《{0}》为集合项（专辑/艺人），未包含可解析单曲，无法作为单曲直接播放。", item.Title);
-					return;
+					return null;
 				}
 			}
 			catch (Exception ex)
 			{
-				if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return;
+				if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return null;
 				StatusMessage = Loc.F("解析《{0}》首曲失败: {1}，已杜绝直接送入解码器。", item.Title, ex.Message);
-				return;
+				return null;
 			}
 		}
 
-		// 2. 二次防线：若 StreamUrl 依然为非音频流的网页链接，坚决杜绝送入解码器
-		if (StreamAudioCache.IsNonPlayableWebUrl(item.RawInfo.StreamUrl))
-		{
-			StatusMessage = Loc.F("提示：《{0}》的串流地址为网页页面，无法作为单曲直接播放。", item.Title);
-			return;
-		}
-
-		// 3. 尝试解析真实高保真/VIP播放流 (携带已登录凭据认证)
+		// 2. 尝试解析真实高保真/VIP播放流 (携带已登录凭据与 QQ songMid 认证)
 		StatusMessage = Loc.F("正在解析与准备《{0}》...", item.Title);
 		string resolvedStreamUrl = item.RawInfo.StreamUrl;
-		try
+		bool needsResolve = string.IsNullOrWhiteSpace(resolvedStreamUrl) ||
+			!string.IsNullOrWhiteSpace(item.RawInfo.SongMid) ||
+			item.RawInfo.Source.Contains("网易云", StringComparison.OrdinalIgnoreCase) ||
+			item.RawInfo.Source.Contains("Netease", StringComparison.OrdinalIgnoreCase) ||
+			item.RawInfo.Source.Contains("QQ", StringComparison.OrdinalIgnoreCase);
+
+		if (needsResolve)
 		{
-			string realStreamUrl = await _streamingService.ResolvePlayUrlAsync(item.Id, item.RawInfo.Source, ct);
-			if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return;
-			if (!string.IsNullOrEmpty(realStreamUrl) && Uri.IsWellFormedUriString(realStreamUrl, UriKind.Absolute))
+			try
 			{
-				resolvedStreamUrl = realStreamUrl;
-				item.RawInfo.StreamUrl = realStreamUrl;
+				string realStreamUrl = await _streamingService.ResolvePlayUrlAsync(item.Id, item.RawInfo.Source, item.RawInfo.SongMid, ct);
+				if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return null;
+				if (!string.IsNullOrEmpty(realStreamUrl) && Uri.IsWellFormedUriString(realStreamUrl, UriKind.Absolute))
+				{
+					resolvedStreamUrl = realStreamUrl;
+					item.RawInfo.StreamUrl = realStreamUrl;
+				}
+			}
+			catch
+			{
+				if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return null;
 			}
 		}
-		catch
+
+		// 3. 二次防线：若 StreamUrl 为空或依然为非音频流的网页链接，坚决杜绝送入解码器
+		if (string.IsNullOrWhiteSpace(resolvedStreamUrl) || StreamAudioCache.IsNonPlayableWebUrl(resolvedStreamUrl))
 		{
-			if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return;
+			StatusMessage = string.IsNullOrWhiteSpace(resolvedStreamUrl)
+				? Loc.F("未能解析《{0}》的可播放音频流地址（可能需要登录或会员权限）。", item.Title)
+				: Loc.F("提示：《{0}》的串流地址为网页页面，无法作为单曲直接播放。", item.Title);
+			return null;
 		}
 
 		// 4. 后台异步缓冲网络音频流至本地缓存（不覆盖原 URL，不阻塞 UI 线程）
@@ -913,7 +970,7 @@ public class StreamingViewModel : ObservableObject
 				try
 				{
 					var (cached, localPath) = await StreamAudioCache.TryGetOrDownloadCachedFileAsync(resolvedStreamUrl, timeoutMs: 8000, ct);
-					if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return;
+					if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return null;
 					if (cached && File.Exists(localPath))
 					{
 						cachedLocalAudioPath = localPath;
@@ -921,12 +978,12 @@ public class StreamingViewModel : ObservableObject
 				}
 				catch
 				{
-					if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return;
+					if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return null;
 				}
 			}
 		}
 
-		if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return;
+		if (requestSeq != Volatile.Read(ref _playRequestSeq) || ct.IsCancellationRequested) return null;
 
 		string coverDir = _library?.CoverDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FurinaPlayer", "covers");
 		try { Directory.CreateDirectory(coverDir); } catch { }
@@ -973,10 +1030,52 @@ public class StreamingViewModel : ObservableObject
 			}
 		}
 
+		return (item, track);
+	}
+
+	public async Task PlayTrackAsync(StreamingItemViewModel? item)
+	{
+		if (item == null) return;
+
+		int requestSeq = Interlocked.Increment(ref _playRequestSeq);
+		CancellationTokenSource cts = new CancellationTokenSource();
+		CancellationTokenSource? prevCts = Interlocked.Exchange(ref _playRequestCts, cts);
+		try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
+		CancellationToken ct = cts.Token;
+
+		var prepared = await PrepareTrackForPlaybackAsync(item, requestSeq, ct);
+		if (prepared == null) return;
+
+		var (_, track) = prepared.Value;
 		await _engine.PlayTrackAsync(track, ct);
 		if (requestSeq == Volatile.Read(ref _playRequestSeq) && !ct.IsCancellationRequested && _engine.State != FurinaPlayer.Audio.PlaybackState.Error)
 		{
 			StatusMessage = Loc.F("正在播放《{0}》 - {1}", track.Title, track.Artist);
+		}
+	}
+
+	/// <summary>
+	/// 仅播放选中的单曲（替换当前播放队列为仅包含此单曲的队列）。
+	/// </summary>
+	public async Task PlaySingleTrackOnlyAsync(StreamingItemViewModel? item)
+	{
+		if (item == null) return;
+
+		int requestSeq = Interlocked.Increment(ref _playRequestSeq);
+		CancellationTokenSource cts = new CancellationTokenSource();
+		CancellationTokenSource? prevCts = Interlocked.Exchange(ref _playRequestCts, cts);
+		try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
+		CancellationToken ct = cts.Token;
+
+		var prepared = await PrepareTrackForPlaybackAsync(item, requestSeq, ct);
+		if (prepared == null) return;
+
+		var (_, track) = prepared.Value;
+		_engine.SetQueue(new[] { track }, 0);
+		await _engine.PlayTrackAsync(track, ct);
+		if (requestSeq == Volatile.Read(ref _playRequestSeq) && !ct.IsCancellationRequested && _engine.State != FurinaPlayer.Audio.PlaybackState.Error)
+		{
+			StatusMessage = Loc.F("正在播放单曲《{0}》 - {1}", track.Title, track.Artist);
 		}
 	}
 
@@ -1088,7 +1187,9 @@ public class StreamingViewModel : ObservableObject
 		{
 			StatusMessage = Loc.F("正在缓冲与下载《{0}》...", item.Title);
 			string musicDir = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
-			string targetFile = Path.Combine(musicDir, $"{item.RawInfo.Artist} - {item.Title}.mp3");
+			string safeArtist = SanitizeFileNameSegment(item.RawInfo.Artist, "Unknown Artist");
+			string safeTitle = SanitizeFileNameSegment(item.Title, "Track");
+			string targetFile = Path.Combine(musicDir, $"{safeArtist} - {safeTitle}.mp3");
 
 			using var hc = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
 			var bytes = await hc.GetByteArrayAsync(item.RawInfo.StreamUrl);
@@ -1107,6 +1208,15 @@ public class StreamingViewModel : ObservableObject
 	}
 
 	private RelayCommand? _clearRecentSearchesCommand;
+
+	private static string SanitizeFileNameSegment(string? value, string fallback)
+	{
+		if (string.IsNullOrWhiteSpace(value)) return fallback;
+		var invalid = Path.GetInvalidFileNameChars();
+		var chars = value.Trim().Select(c => Array.IndexOf(invalid, c) >= 0 ? '_' : c).ToArray();
+		string cleaned = new string(chars).Trim().TrimEnd('.', ' ');
+		return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
+	}
 	public RelayCommand ClearRecentSearchesCommand => _clearRecentSearchesCommand ??= new RelayCommand(ClearRecentSearches);
 
 	private RelayCommand? _loadMoreCommand;
@@ -1664,12 +1774,20 @@ public class StreamingViewModel : ObservableObject
 	}
 
 	/// <summary>
-	/// 当在歌单页未输入搜索词时，默认加载当前已登录用户的自建与收藏歌单
+	/// 当在歌单页未输入搜索词时，依据当前筛选模式加载用户自建歌单、全部歌单或离线已导入歌单。
 	/// </summary>
-	public async Task LoadUserPlaylistsAsync()
+	public async Task LoadUserPlaylistsAsync(bool? createdOnlyOverride = null)
 	{
+		if (createdOnlyOverride.HasValue)
+		{
+			PlaylistScopeMode = createdOnlyOverride.Value ? "created" : "all";
+		}
+
 		int requestSeq = Interlocked.Increment(ref _searchRequestSeq);
 		string targetPlatform = SelectedPlatform;
+		string scope = createdOnlyOverride.HasValue
+			? (createdOnlyOverride.Value ? "created" : "all")
+			: PlaylistScopeMode;
 
 		RunOnUi(() =>
 		{
@@ -1691,12 +1809,27 @@ public class StreamingViewModel : ObservableObject
 			_playlistAllSongs.Clear();
 			HasMorePlaylistSongs = false;
 			_currentOffset = 0;
-			IsSearching = true;
+			IsSearching = scope != "imported";
 		});
 
+		if (scope == "imported")
+		{
+			RunOnUi(() =>
+			{
+				if (requestSeq != _searchRequestSeq) return;
+				RefreshResultsFromImportedPlaylists();
+				StatusMessage = ImportedPlaylists.Count > 0
+					? Loc.F("已显示 {0} 个已导入歌单（支持离线浏览与播放）", ImportedPlaylists.Count)
+					: Loc.T("暂无已导入歌单，可粘贴歌单链接读取或从账号歌单导入。");
+				IsSearching = false;
+			});
+			return;
+		}
+
+		bool createdOnly = scope == "created";
 		try
 		{
-			var items = await _streamingService.GetUserPlaylistsAsync(targetPlatform);
+			var items = await _streamingService.GetUserPlaylistsAsync(targetPlatform, createdOnly);
 			RunOnUi(() =>
 			{
 				if (requestSeq != _searchRequestSeq) return;
@@ -1710,15 +1843,19 @@ public class StreamingViewModel : ObservableObject
 				bool loggedIn = _streamingService.GetAccount(targetPlatform).IsLoggedIn;
 				if (!loggedIn)
 				{
-					StatusMessage = Loc.F("未登录 {0}，请先登录账号查看自建歌单，或输入关键词搜索歌单", Loc.T(targetPlatform));
+					StatusMessage = Loc.F("未登录 {0}，请先登录账号查看自建歌单，或粘贴歌单链接直接读取", Loc.T(targetPlatform));
 				}
 				else if (Results.Count > 0)
 				{
-					StatusMessage = Loc.F("已加载当前账号 {0} 个自建与收藏歌单 · 数据来源于 {1}", Results.Count, Loc.T(targetPlatform));
+					StatusMessage = createdOnly
+						? Loc.F("已加载当前账号 {0} 个自建歌单 · 数据来源于 {1}", Results.Count, Loc.T(targetPlatform))
+						: Loc.F("已加载当前账号 {0} 个自建与收藏歌单 · 数据来源于 {1}", Results.Count, Loc.T(targetPlatform));
 				}
 				else
 				{
-					StatusMessage = Loc.F("当前账号暂无自建歌单，可输入关键词搜索全网歌单 · {0}", Loc.T(targetPlatform));
+					StatusMessage = createdOnly
+						? Loc.F("当前账号暂无自建歌单，可切换「账号全部歌单」或粘贴链接读取 · {0}", Loc.T(targetPlatform))
+						: Loc.F("当前账号暂无歌单，可输入关键词搜索或粘贴链接读取 · {0}", Loc.T(targetPlatform));
 				}
 			});
 		}
@@ -1734,12 +1871,387 @@ public class StreamingViewModel : ObservableObject
 		}
 	}
 
+	private StreamingItemViewModel MapImportedPlaylistToItemViewModel(ImportedStreamingPlaylist imported, int displayIndex)
+	{
+		string platform = string.IsNullOrWhiteSpace(imported.Platform) ? SelectedPlatform : imported.Platform;
+		string creatorText = string.IsNullOrWhiteSpace(imported.Creator) ? Loc.T("已导入歌单") : imported.Creator;
+		if (!creatorText.StartsWith("创建者:", StringComparison.Ordinal))
+		{
+			creatorText = $"创建者: {creatorText}";
+		}
+		var raw = new StreamingTrackInfo
+		{
+			Id = imported.PlaylistId,
+			ExternalId = string.IsNullOrWhiteSpace(imported.ExternalId) ? imported.PlaylistId.ToString() : imported.ExternalId,
+			IsUserCreatedPlaylist = imported.IsUserCreated,
+			Title = imported.Name,
+			Artist = creatorText,
+			Album = $"包含 {imported.Tracks.Count} 首歌曲",
+			StreamUrl = imported.SourceUrl,
+			CoverUrl = imported.CoverUrl,
+			Duration = TimeSpan.Zero,
+			Quality = imported.IsUserCreated ? $"{platform} 自建歌单" : $"{platform} 已导入歌单",
+			Source = platform
+		};
+		return MapToItemViewModel(raw, displayIndex, imported.CoverUrl);
+	}
+
+	private static StreamingTrackInfo MapImportedTrackToStreamingInfo(ImportedStreamingTrack track, string fallbackPlatform, string? fallbackCover)
+	{
+		return new StreamingTrackInfo
+		{
+			Id = track.Id,
+			SongMid = track.SongMid,
+			Title = track.Title,
+			Artist = track.Artist,
+			Album = track.Album,
+			StreamUrl = track.StreamUrl,
+			CoverUrl = !string.IsNullOrWhiteSpace(track.CoverUrl) ? track.CoverUrl : fallbackCover,
+			Duration = TimeSpan.FromMilliseconds(Math.Max(0, track.DurationMilliseconds)),
+			Quality = track.Quality,
+			Source = string.IsNullOrWhiteSpace(track.Source) ? fallbackPlatform : track.Source
+		};
+	}
+
+	private void RefreshResultsFromImportedPlaylists()
+	{
+		Results.Clear();
+		int idx = 1;
+		foreach (var p in ImportedPlaylists)
+		{
+			Results.Add(MapImportedPlaylistToItemViewModel(p, idx++));
+		}
+	}
+
+	private void LoadImportedPlaylistsFromSettings()
+	{
+		try
+		{
+			var settings = (_settingsService ?? new SettingsService()).Load();
+			ImportedPlaylists.Clear();
+			if (settings.ImportedStreamingPlaylists != null)
+			{
+				foreach (var p in settings.ImportedStreamingPlaylists)
+				{
+					if (p == null) continue;
+					if (string.IsNullOrWhiteSpace(p.Key))
+					{
+						p.Key = BuildImportedPlaylistKey(p.Platform, p.PlaylistId, p.ExternalId);
+					}
+					ImportedPlaylists.Add(p);
+				}
+			}
+		}
+		catch
+		{
+		}
+	}
+
+	private void SaveImportedPlaylistsToSettings()
+	{
+		try
+		{
+			var svc = _settingsService ?? new SettingsService();
+			var snapshot = ImportedPlaylists.ToList();
+			svc.Update(s => s.ImportedStreamingPlaylists = snapshot);
+		}
+		catch
+		{
+		}
+	}
+
+	/// <summary>
+	/// 通过歌单链接读取歌单与全部曲目，并打开歌单详情视图。
+	/// </summary>
+	public async Task LoadPlaylistFromUrlAsync(string urlInput)
+	{
+		string trimmed = (urlInput ?? string.Empty).Trim();
+		if (string.IsNullOrWhiteSpace(trimmed))
+		{
+			StatusMessage = Loc.T("请输入有效的歌单链接。");
+			return;
+		}
+
+		int requestSeq = Interlocked.Increment(ref _playlistDetailRequestSeq);
+		RunOnUi(() =>
+		{
+			if (requestSeq != _playlistDetailRequestSeq) return;
+			SelectedTab = "歌单";
+			_returnToArtistOnAlbumBack = false;
+			IsInAlbumDetail = false;
+			IsInArtistDetail = false;
+			IsInPlaylistDetail = true;
+			IsLoadingPlaylistTracks = true;
+			_playlistVisibleSongLimit = ArtistPageChunkSize;
+			_playlistAllSongs.Clear();
+			PlaylistSongs.Clear();
+			HasMorePlaylistSongs = false;
+			StatusMessage = Loc.T("正在解析歌单链接并读取曲目...");
+		});
+
+		try
+		{
+			var (playlist, tracks, errorMessage) = await _streamingService.GetPlaylistByUrlAsync(trimmed);
+			RunOnUi(() =>
+			{
+				if (requestSeq != _playlistDetailRequestSeq) return;
+				if (playlist == null)
+				{
+					IsInPlaylistDetail = false;
+					CurrentPlaylistItem = null;
+					StatusMessage = string.IsNullOrWhiteSpace(errorMessage)
+						? Loc.T("未能解析该歌单链接。")
+						: errorMessage;
+					return;
+				}
+
+				if (string.IsNullOrWhiteSpace(playlist.StreamUrl))
+				{
+					playlist.StreamUrl = trimmed;
+				}
+				var playlistVm = MapToItemViewModel(playlist, 1);
+				CurrentPlaylistItem = playlistVm;
+				IsInPlaylistDetail = true;
+				_playlistAllSongs.Clear();
+				int idx = 1;
+				foreach (var t in tracks)
+				{
+					_playlistAllSongs.Add(MapToItemViewModel(t, idx++, playlist.CoverUrl));
+				}
+				SyncVisiblePlaylistSongs();
+				RefreshIsCurrentPlaylistImported();
+
+				StatusMessage = tracks.Count > 0
+					? Loc.F("已读取歌单《{0}》（共 {1} 首曲目 · {2}）", playlist.Title, tracks.Count, Loc.T(playlist.Source))
+					: Loc.F("已读取歌单《{0}》，但未获取到曲目列表。", playlist.Title);
+			});
+		}
+		catch (Exception ex)
+		{
+			RunOnUi(() =>
+			{
+				if (requestSeq != _playlistDetailRequestSeq) return;
+				IsInPlaylistDetail = false;
+				StatusMessage = Loc.F("读取歌单链接失败: {0}", ex.Message);
+			});
+		}
+		finally
+		{
+			RunOnUi(() =>
+			{
+				if (requestSeq == _playlistDetailRequestSeq)
+				{
+					IsLoadingPlaylistTracks = false;
+				}
+			});
+		}
+	}
+
+	/// <summary>
+	/// 将指定歌单（或当前打开的歌单）保存/更新到本地已导入歌单列表。
+	/// </summary>
+	public async Task ImportPlaylistAsync(StreamingItemViewModel? playlistItem = null)
+	{
+		var target = playlistItem ?? CurrentPlaylistItem;
+		if (target == null)
+		{
+			StatusMessage = Loc.T("请先选择或读取一个歌单。");
+			return;
+		}
+
+		StatusMessage = Loc.F("正在导入歌单《{0}》...", target.Title);
+		var items = await ResolvePlaylistSongItemsAsync(playlistItem);
+		if (items.Count == 0)
+		{
+			StatusMessage = Loc.F("歌单《{0}》暂无可导入的曲目。", target.Title);
+			return;
+		}
+
+		string key = BuildImportedPlaylistKey(target.RawInfo.Source, target.Id, target.RawInfo.ExternalId);
+		string creator = target.RawInfo.Artist ?? string.Empty;
+		if (creator.StartsWith("创建者: ", StringComparison.Ordinal))
+		{
+			creator = creator["创建者: ".Length..];
+		}
+
+		var snapshot = new ImportedStreamingPlaylist
+		{
+			Key = key,
+			PlaylistId = target.Id,
+			ExternalId = string.IsNullOrWhiteSpace(target.RawInfo.ExternalId) ? target.Id.ToString() : target.RawInfo.ExternalId,
+			Platform = target.RawInfo.Source,
+			Name = target.Title,
+			Creator = creator,
+			SourceUrl = target.RawInfo.StreamUrl ?? string.Empty,
+			CoverUrl = target.CoverUrl,
+			IsUserCreated = target.RawInfo.IsUserCreatedPlaylist,
+			ImportedAtUtc = DateTime.UtcNow,
+			Tracks = items.Select(vm => new ImportedStreamingTrack
+			{
+				Id = vm.RawInfo.Id,
+				SongMid = vm.RawInfo.SongMid,
+				Title = vm.RawInfo.Title,
+				Artist = vm.RawInfo.Artist,
+				Album = vm.RawInfo.Album,
+				StreamUrl = vm.RawInfo.StreamUrl,
+				CoverUrl = vm.CoverUrl,
+				DurationMilliseconds = (long)Math.Max(0, vm.RawInfo.Duration.TotalMilliseconds),
+				Quality = vm.RawInfo.Quality,
+				Source = vm.RawInfo.Source
+			}).ToList()
+		};
+
+		bool isUpdate = false;
+		RunOnUi(() =>
+		{
+			var existing = ImportedPlaylists.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+			if (existing != null)
+			{
+				isUpdate = true;
+				int idx = ImportedPlaylists.IndexOf(existing);
+				ImportedPlaylists[idx] = snapshot;
+			}
+			else
+			{
+				ImportedPlaylists.Insert(0, snapshot);
+			}
+			SaveImportedPlaylistsToSettings();
+			RefreshIsCurrentPlaylistImported();
+			if (PlaylistScopeMode == "imported" && !IsInPlaylistDetail)
+			{
+				RefreshResultsFromImportedPlaylists();
+			}
+			ImportedPlaylistsChanged?.Invoke();
+			StatusMessage = isUpdate
+				? Loc.F("已更新已导入歌单《{0}》（共 {1} 首曲目）", snapshot.Name, snapshot.Tracks.Count)
+				: Loc.F("已导入歌单《{0}》（共 {1} 首曲目），可离线浏览与播放", snapshot.Name, snapshot.Tracks.Count);
+		});
+	}
+
+	/// <summary>
+	/// 离线打开已导入的歌单快照。
+	/// </summary>
+	public void OpenImportedPlaylist(ImportedStreamingPlaylist imported)
+	{
+		if (imported == null) return;
+		Interlocked.Increment(ref _playlistDetailRequestSeq);
+		RunOnUi(() =>
+		{
+			_returnToArtistOnAlbumBack = false;
+			IsInAlbumDetail = false;
+			IsInArtistDetail = false;
+			CurrentPlaylistItem = MapImportedPlaylistToItemViewModel(imported, 1);
+			IsInPlaylistDetail = true;
+			IsLoadingPlaylistTracks = false;
+			IsCurrentPlaylistImported = true;
+			_playlistVisibleSongLimit = ArtistPageChunkSize;
+			_playlistAllSongs.Clear();
+			int idx = 1;
+			foreach (var t in imported.Tracks)
+			{
+				_playlistAllSongs.Add(MapToItemViewModel(MapImportedTrackToStreamingInfo(t, imported.Platform, imported.CoverUrl), idx++, imported.CoverUrl));
+			}
+			SyncVisiblePlaylistSongs();
+			StatusMessage = Loc.F("已导入歌单《{0}》共 {1} 首曲目 · 离线快照", imported.Name, _playlistAllSongs.Count);
+		});
+	}
+
+	/// <summary>
+	/// 从本地已导入列表中删除指定歌单。
+	/// </summary>
+	public void DeleteImportedPlaylist(string playlistKey)
+	{
+		if (string.IsNullOrWhiteSpace(playlistKey)) return;
+		RunOnUi(() =>
+		{
+			var target = ImportedPlaylists.FirstOrDefault(p => string.Equals(p.Key, playlistKey, StringComparison.OrdinalIgnoreCase));
+			if (target == null) return;
+
+			string removedName = target.Name;
+			ImportedPlaylists.Remove(target);
+			SaveImportedPlaylistsToSettings();
+			RefreshIsCurrentPlaylistImported();
+			if (PlaylistScopeMode == "imported" && !IsInPlaylistDetail)
+			{
+				RefreshResultsFromImportedPlaylists();
+			}
+			ImportedPlaylistsChanged?.Invoke();
+			StatusMessage = Loc.F("已移除已导入歌单《{0}》", removedName);
+		});
+	}
+
+	/// <summary>
+	/// 将已导入歌单作为播放队列并从指定曲目开始播放。
+	/// </summary>
+	public async Task PlayImportedPlaylistAsQueueAsync(ImportedStreamingPlaylist imported, int startIndex = 0)
+	{
+		if (imported == null || imported.Tracks.Count == 0)
+		{
+			StatusMessage = Loc.T("该已导入歌单暂无可播放曲目。");
+			return;
+		}
+
+		var items = new List<StreamingItemViewModel>(imported.Tracks.Count);
+		int idx = 1;
+		foreach (var t in imported.Tracks)
+		{
+			items.Add(MapToItemViewModel(MapImportedTrackToStreamingInfo(t, imported.Platform, imported.CoverUrl), idx++, imported.CoverUrl));
+		}
+
+		await PlayPlaylistItemsAsQueueAsync(imported.Name, imported.CoverUrl, items, startIndex);
+	}
+
+	private async Task PlayPlaylistItemsAsQueueAsync(string playlistTitle, string? fallbackCoverUrl, List<StreamingItemViewModel> items, int startIndex)
+	{
+		if (items.Count == 0)
+		{
+			StatusMessage = Loc.F("未能获取到歌单《{0}》内的曲目，无法创建播放队列。", playlistTitle);
+			return;
+		}
+
+		int requestSeq = Interlocked.Increment(ref _playRequestSeq);
+		CancellationTokenSource cts = new CancellationTokenSource();
+		CancellationTokenSource? prevCts = Interlocked.Exchange(ref _playRequestCts, cts);
+		try { prevCts?.Cancel(); prevCts?.Dispose(); } catch { }
+		CancellationToken ct = cts.Token;
+
+		int clampedIndex = Math.Clamp(startIndex, 0, items.Count - 1);
+		var firstItem = items[clampedIndex];
+
+		// 先解析并缓冲目标起始曲目，确保队列中该曲目拥有可用音频流/缓存路径后再写入队列并播放
+		var prepared = await PrepareTrackForPlaybackAsync(firstItem, requestSeq, ct);
+		if (prepared == null) return;
+
+		var queueTracks = new List<Track>(items.Count);
+		for (int i = 0; i < items.Count; i++)
+		{
+			queueTracks.Add(i == clampedIndex
+				? prepared.Value.Track
+				: BuildTrackFromStreamingInfo(items[i].RawInfo, fallbackCoverUrl));
+		}
+
+		_engine.SetQueue(queueTracks, clampedIndex);
+		await _engine.PlayTrackAsync(queueTracks[clampedIndex], ct);
+		if (requestSeq == Volatile.Read(ref _playRequestSeq) && !ct.IsCancellationRequested && _engine.State != FurinaPlayer.Audio.PlaybackState.Error)
+		{
+			StatusMessage = Loc.F("正在播放歌单《{0}》队列（共 {1} 首，当前第 {2} 首：《{3}》）", playlistTitle, items.Count, clampedIndex + 1, prepared.Value.Item.Title);
+		}
+	}
+
 	/// <summary>
 	/// 进入选定歌单的二级菜单，加载并展示歌单内曲目列表（默认展示 20 条，支持「显示更多...」）
 	/// </summary>
 	public async Task OpenPlaylistAsync(StreamingItemViewModel? playlistItem)
 	{
 		if (playlistItem == null) return;
+
+		string key = BuildImportedPlaylistKey(playlistItem.RawInfo.Source, playlistItem.Id, playlistItem.RawInfo.ExternalId);
+		var importedSnapshot = ImportedPlaylists.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+		if (PlaylistScopeMode == "imported" && importedSnapshot != null)
+		{
+			OpenImportedPlaylist(importedSnapshot);
+			return;
+		}
 
 		int requestSeq = Interlocked.Increment(ref _playlistDetailRequestSeq);
 		RunOnUi(() =>
@@ -1761,6 +2273,12 @@ public class StreamingViewModel : ObservableObject
 		try
 		{
 			var tracks = await _streamingService.GetPlaylistTracksAsync(playlistItem.RawInfo);
+			if (tracks.Count == 0 && importedSnapshot != null)
+			{
+				tracks = importedSnapshot.Tracks
+					.Select(t => MapImportedTrackToStreamingInfo(t, importedSnapshot.Platform, importedSnapshot.CoverUrl))
+					.ToList();
+			}
 			RunOnUi(() =>
 			{
 				if (requestSeq != _playlistDetailRequestSeq || !IsInPlaylistDetail) return;
@@ -1832,7 +2350,14 @@ public class StreamingViewModel : ObservableObject
 			PlaylistSongs.Clear();
 			HasMorePlaylistSongs = false;
 
-			if (Results.Count > 0)
+			if (PlaylistScopeMode == "imported")
+			{
+				RefreshResultsFromImportedPlaylists();
+				StatusMessage = ImportedPlaylists.Count > 0
+					? Loc.F("已显示 {0} 个已导入歌单（支持离线浏览与播放）", ImportedPlaylists.Count)
+					: Loc.T("暂无已导入歌单，可粘贴歌单链接读取或从账号歌单导入。");
+			}
+			else if (Results.Count > 0)
 			{
 				StatusMessage = Loc.F("已检索到 {0} {1} · 数据来源于 {2}", Results.Count, Loc.T("个歌单"), Loc.T(SelectedPlatform));
 			}
@@ -1851,7 +2376,22 @@ public class StreamingViewModel : ObservableObject
 			return _playlistAllSongs.ToList();
 		}
 
+		string key = BuildImportedPlaylistKey(playlistItem.RawInfo.Source, playlistItem.Id, playlistItem.RawInfo.ExternalId);
+		var importedSnapshot = ImportedPlaylists.FirstOrDefault(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+		if (PlaylistScopeMode == "imported" && importedSnapshot != null)
+		{
+			return importedSnapshot.Tracks
+				.Select((t, i) => MapToItemViewModel(MapImportedTrackToStreamingInfo(t, importedSnapshot.Platform, importedSnapshot.CoverUrl), i + 1, importedSnapshot.CoverUrl))
+				.ToList();
+		}
+
 		var rawTracks = await _streamingService.GetPlaylistTracksAsync(playlistItem.RawInfo);
+		if (rawTracks.Count == 0 && importedSnapshot != null)
+		{
+			rawTracks = importedSnapshot.Tracks
+				.Select(t => MapImportedTrackToStreamingInfo(t, importedSnapshot.Platform, importedSnapshot.CoverUrl))
+				.ToList();
+		}
 		var mapped = new List<StreamingItemViewModel>(rawTracks.Count);
 		int idx = 1;
 		foreach (var t in rawTracks)
@@ -1871,23 +2411,7 @@ public class StreamingViewModel : ObservableObject
 
 		StatusMessage = Loc.F("正在准备歌单《{0}》播放队列...", playlistTitle);
 		var items = await ResolvePlaylistSongItemsAsync(playlistItem);
-		if (items.Count == 0)
-		{
-			StatusMessage = Loc.F("未能获取到歌单《{0}》内的曲目，无法创建播放队列。", playlistTitle);
-			return;
-		}
-
-		int clampedIndex = Math.Clamp(startIndex, 0, items.Count - 1);
-		var queueTracks = new List<Track>(items.Count);
-		foreach (var item in items)
-		{
-			queueTracks.Add(BuildTrackFromStreamingInfo(item.RawInfo, targetPlaylist?.CoverUrl));
-		}
-
-		_engine.SetQueue(queueTracks, clampedIndex);
-		var firstItem = items[clampedIndex];
-		await PlayTrackAsync(firstItem);
-		StatusMessage = Loc.F("正在播放歌单《{0}》队列（共 {1} 首，当前第 {2} 首：《{3}》）", playlistTitle, items.Count, clampedIndex + 1, firstItem.Title);
+		await PlayPlaylistItemsAsQueueAsync(playlistTitle, targetPlaylist?.CoverUrl, items, startIndex);
 	}
 
 	/// <summary>

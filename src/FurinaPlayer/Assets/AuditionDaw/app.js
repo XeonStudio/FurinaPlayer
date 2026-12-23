@@ -7296,16 +7296,14 @@
           get label() { return t("menu.fx.vstRack"); },
           shortcut: "Ctrl+Alt+R",
           action: () => {
-            try { window.parent.postMessage({ type: "furinaplayer:vst3:toggleRack", visible: true }, "*"); } catch(e){}
-            try { window.postMessage({ type: "furinaplayer:vst3:toggleRack", visible: true }, "*"); } catch(e){}
+            try { post({ type: "furinaplayer:vst3:toggleRack", visible: true }); } catch(e){}
           },
         },
         {
           get label() { return t("menu.fx.vstManager"); },
           shortcut: "Ctrl+Alt+P",
           action: () => {
-            try { window.parent.postMessage({ type: "furinaplayer:vst3:openPluginManager" }, "*"); } catch(e){}
-            try { window.postMessage({ type: "furinaplayer:vst3:openPluginManager" }, "*"); } catch(e){}
+            try { post({ type: "furinaplayer:vst3:openPluginManager" }); } catch(e){}
           },
         },
         { divider: true },

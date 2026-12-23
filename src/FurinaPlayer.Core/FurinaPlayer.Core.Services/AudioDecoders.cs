@@ -289,7 +289,8 @@ public static class AudioDecoders
 					cover = new byte[imageSize];
 					ReadExactlyCompat(stream, cover, 0, imageSize);
 				}
-				stream.Position = imgStart + imageSpace <= totalLen ? imgStart + imageSpace : totalLen;
+				long frameLen = Math.Max((long)Math.Max(0, imageSpace), Math.Max(0, imageSize));
+				stream.Position = Math.Min(totalLen, imgStart + frameLen);
 			}
 
 			key256 = BuildRotatedNcmStreamBox(rc4Key);
@@ -797,11 +798,11 @@ public static class AudioDecoders
 			}
 			double hashVal = h;
 
-			static int SegmentKey(int segId, int seed, double hv)
+			static ulong SegmentKey(int segId, int seed, double hv)
 			{
 				if (seed == 0) return 0;
 				ulong denom = unchecked((ulong)(segId + 1) * (ulong)seed);
-				return (int)(hv / denom * 100.0);
+				return (ulong)(hv / denom * 100.0);
 			}
 
 			byte[] outBuf = (byte[])data.Clone();
@@ -814,7 +815,7 @@ public static class AudioDecoders
 				for (int k = 0; k < take; k++)
 				{
 					int p = pos + k;
-					outBuf[k] ^= masterKey[SegmentKey(p, masterKey[p % n], hashVal) % n];
+					outBuf[k] ^= masterKey[(int)(SegmentKey(p, masterKey[p % n], hashVal) % (ulong)n)];
 				}
 				start += take;
 				pos += take;
@@ -825,7 +826,7 @@ public static class AudioDecoders
 				int segId = pos / segSize;
 				int blockOff = pos % segSize;
 				int seed = masterKey[segId % n];
-				int skip = SegmentKey(segId, seed, hashVal) & 0x1FF;
+				int skip = (int)(SegmentKey(segId, seed, hashVal) & 0x1FFUL);
 				int take = Math.Min(segSize - blockOff, total - start);
 				for (int k = 0; k < take; k++)
 				{

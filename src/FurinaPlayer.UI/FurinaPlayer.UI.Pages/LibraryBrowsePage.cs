@@ -94,11 +94,45 @@ public sealed class LibraryBrowsePage : Page
 		Content = _rootScroll;
 		Loaded += (_, _) =>
 		{
+			ResubscribeViewModels();
 			if (_mode == "home")
 			{
 				UpdateHeroNowPlayingCard();
 			}
 		};
+		Unloaded += (_, _) => UnsubscribeViewModels();
+	}
+
+	private void ResubscribeViewModels()
+	{
+		if (_homeVm != null)
+		{
+			_homeVm.PropertyChanged -= OnHomeVmPropertyChanged;
+			_homeVm.PropertyChanged += OnHomeVmPropertyChanged;
+		}
+		if (_nowPlayingVm != null)
+		{
+			_nowPlayingVm.PropertyChanged -= OnNowPlayingVmPropertyChanged;
+			_nowPlayingVm.PropertyChanged += OnNowPlayingVmPropertyChanged;
+			AttachLyricLinesSubscription(_nowPlayingVm.LyricLines);
+		}
+	}
+
+	private void UnsubscribeViewModels()
+	{
+		if (_homeVm != null)
+		{
+			_homeVm.PropertyChanged -= OnHomeVmPropertyChanged;
+		}
+		if (_nowPlayingVm != null)
+		{
+			_nowPlayingVm.PropertyChanged -= OnNowPlayingVmPropertyChanged;
+		}
+		if (_subscribedLyricLines != null)
+		{
+			_subscribedLyricLines.CollectionChanged -= OnLyricLinesCollectionChanged;
+			_subscribedLyricLines = null;
+		}
 	}
 
 	public void BindAndRender(string mode, HomeViewModel homeVm, NowPlayingViewModel? nowPlayingVm)
@@ -448,7 +482,7 @@ public sealed class LibraryBrowsePage : Page
 			var rng = new Random();
 			var shuffled = tracks.OrderBy(_ => rng.Next()).ToList();
 			engine?.SetQueue(shuffled, 0);
-			vm.PlayTrackCommand.Execute(shuffled[0]);
+			engine?.PlayTrack(shuffled[0]);
 		};
 		actionBtns.Children.Add(btnShuffle);
 		heroRight.Children.Add(actionBtns);
@@ -742,8 +776,9 @@ public sealed class LibraryBrowsePage : Page
 				{
 					if (_selectedAlbum.Tracks.Count > 0)
 					{
-						AudioEngine.Instance?.SetQueue(_selectedAlbum.Tracks, 0);
-						vm.PlayTrackCommand.Execute(_selectedAlbum.Tracks[0]);
+						var engine = AudioEngine.Instance;
+						engine?.SetQueue(_selectedAlbum.Tracks, 0);
+						engine?.PlayTrack(_selectedAlbum.Tracks[0]);
 					}
 				};
 				dStack.Children.Add(playAllBtn);
@@ -900,8 +935,9 @@ public sealed class LibraryBrowsePage : Page
 		{
 			if (currentFilteredTracks.Count > 0)
 			{
-				AudioEngine.Instance?.SetQueue(currentFilteredTracks, 0);
-				vm.PlayTrackCommand.Execute(currentFilteredTracks[0]);
+				var engine = AudioEngine.Instance;
+				engine?.SetQueue(currentFilteredTracks, 0);
+				engine?.PlayTrack(currentFilteredTracks[0]);
 			}
 		};
 		Grid.SetColumn(playAllBtn, 1);
@@ -1136,15 +1172,10 @@ public sealed class LibraryBrowsePage : Page
 			Width = 112,
 			Height = 112,
 			CornerRadius = new CornerRadius(18),
-			Background = new SolidColorBrush(Color.FromArgb(220, 225, 29, 72)),
-			Child = new TextBlock
-			{
-				Text = "♥",
-				FontSize = 54,
-				Foreground = new SolidColorBrush(Colors.White),
-				HorizontalAlignment = HorizontalAlignment.Center,
-				VerticalAlignment = VerticalAlignment.Center
-			}
+			Background = new SolidColorBrush(Color.FromArgb(40, 244, 63, 94)),
+			BorderBrush = new SolidColorBrush(Color.FromArgb(125, 248, 113, 113)),
+			BorderThickness = new Thickness(1.5),
+			Child = FluentIconFactory.CreateOutlineNavIcon("favorites", 52)
 		};
 		hGrid.Children.Add(heartBadge);
 
@@ -1153,26 +1184,36 @@ public sealed class LibraryBrowsePage : Page
 		hRight.Children.Add(new TextBlock { Text = Loc.F("音乐收藏歌单 · 已收藏 {0} 首歌曲", favs.Count), FontSize = 13.5, Opacity = 0.78 });
 
 		var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 4, 0, 0) };
-		var btnPlay = CreatePillButton(Loc.T("▶ 播放收藏全部"), isAccent: true);
+		var btnPlay = CreatePillButton(string.Empty, isAccent: true);
+		var playSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+		playSp.Children.Add(FluentIconFactory.CreateOutlineNavIcon("playing", 15));
+		playSp.Children.Add(new TextBlock { Text = Loc.T("播放收藏全部"), VerticalAlignment = VerticalAlignment.Center });
+		btnPlay.Content = playSp;
 		btnPlay.Click += (_, _) =>
 		{
 			if (favs.Count > 0)
 			{
-				AudioEngine.Instance?.SetQueue(favs, 0);
-				vm.PlayTrackCommand.Execute(favs[0]);
+				var engine = AudioEngine.Instance;
+				engine?.SetQueue(favs, 0);
+				engine?.PlayTrack(favs[0]);
 			}
 		};
 		btns.Children.Add(btnPlay);
 
-		var btnShuffle = CreatePillButton(Loc.T("🎲 随机播放收藏"));
+		var btnShuffle = CreatePillButton(string.Empty);
+		var shufSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+		shufSp.Children.Add(FluentIconFactory.CreateOutlineNavIcon("shuffle", 15));
+		shufSp.Children.Add(new TextBlock { Text = Loc.T("随机播放收藏"), VerticalAlignment = VerticalAlignment.Center });
+		btnShuffle.Content = shufSp;
 		btnShuffle.Click += (_, _) =>
 		{
 			if (favs.Count > 0)
 			{
 				var rng = new Random();
 				var shuf = favs.OrderBy(_ => rng.Next()).ToList();
-				AudioEngine.Instance?.SetQueue(shuf, 0);
-				vm.PlayTrackCommand.Execute(shuf[0]);
+				var engine = AudioEngine.Instance;
+				engine?.SetQueue(shuf, 0);
+				engine?.PlayTrack(shuf[0]);
 			}
 		};
 		btns.Children.Add(btnShuffle);
@@ -1246,6 +1287,166 @@ public sealed class LibraryBrowsePage : Page
 		}
 		listCard.Child = listStack;
 		_rootStack.Children.Add(listCard);
+
+		RenderImportedStreamingPlaylistsSection(settingsSvc);
+	}
+
+	private void RenderImportedStreamingPlaylistsSection(SettingsService settingsSvc)
+	{
+		var importedList = settingsSvc.Load().ImportedStreamingPlaylists;
+		if (importedList == null || importedList.Count == 0)
+		{
+			return;
+		}
+
+		var sectionCard = CreateGlassCard(new Thickness(16, 14, 16, 14));
+		sectionCard.HorizontalAlignment = HorizontalAlignment.Stretch;
+		var sectionStack = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Stretch };
+		sectionStack.Children.Add(new TextBlock
+		{
+			Text = Loc.T("已导入的流媒体歌单"),
+			FontSize = 18,
+			FontWeight = FontWeights.SemiBold
+		});
+
+		static Track BuildImportedTrack(ImportedStreamingTrack t) => new Track
+		{
+			Id = t.Id > 0 ? -t.Id : t.Id,
+			FilePath = t.StreamUrl,
+			Title = t.Title,
+			Artist = t.Artist,
+			Album = t.Album,
+			CoverPath = t.CoverUrl,
+			DurationMilliseconds = t.DurationMilliseconds,
+			Genre = "Streaming"
+		};
+
+		foreach (var imported in importedList)
+		{
+			var itemCard = new Border
+			{
+				CornerRadius = new CornerRadius(12),
+				Padding = new Thickness(12, 10, 12, 10),
+				Background = new SolidColorBrush(IsDark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(115, 255, 255, 255)),
+				BorderThickness = new Thickness(1),
+				BorderBrush = new SolidColorBrush(IsDark ? Color.FromArgb(30, 255, 255, 255) : Color.FromArgb(50, 148, 163, 184))
+			};
+			var itemStack = new StackPanel { Spacing = 8 };
+
+			var topRow = new Grid { ColumnSpacing = 12 };
+			topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+			var metaStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+			metaStack.Children.Add(new TextBlock
+			{
+				Text = imported.Name,
+				FontSize = 14.5,
+				FontWeight = FontWeights.SemiBold,
+				TextTrimming = TextTrimming.CharacterEllipsis
+			});
+			int trackCount = imported.Tracks?.Count ?? 0;
+			string subInfo = string.IsNullOrWhiteSpace(imported.Platform)
+				? $"{trackCount} {Loc.T("首")}"
+				: $"{imported.Platform} · {trackCount} {Loc.T("首")}";
+			if (!string.IsNullOrWhiteSpace(imported.Creator))
+			{
+				subInfo = $"{imported.Creator} · {subInfo}";
+			}
+			metaStack.Children.Add(new TextBlock
+			{
+				Text = subInfo,
+				FontSize = 12,
+				Opacity = 0.72
+			});
+			Grid.SetColumn(metaStack, 0);
+			topRow.Children.Add(metaStack);
+
+			var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+
+			var playQueueBtn = CreatePillButton(Loc.T("作为播放队列播放"), isAccent: true);
+			playQueueBtn.Click += (_, _) =>
+			{
+				var tracks = (imported.Tracks ?? new List<ImportedStreamingTrack>())
+					.Select(BuildImportedTrack)
+					.Where(t => !string.IsNullOrWhiteSpace(t.FilePath))
+					.ToList();
+				if (tracks.Count == 0) return;
+				var engine = AudioEngine.Instance;
+				engine?.SetQueue(tracks, 0);
+				engine?.PlayTrack(tracks[0]);
+			};
+			actionRow.Children.Add(playQueueBtn);
+
+			var tracksPanel = new StackPanel { Spacing = 4, Visibility = Visibility.Collapsed };
+			var toggleTracksBtn = CreatePillButton(Loc.T("展开曲目"));
+			toggleTracksBtn.Click += (_, _) =>
+			{
+				bool expand = tracksPanel.Visibility == Visibility.Collapsed;
+				tracksPanel.Visibility = expand ? Visibility.Visible : Visibility.Collapsed;
+				if (expand && tracksPanel.Children.Count == 0 && imported.Tracks != null)
+				{
+					foreach (var it in imported.Tracks)
+					{
+						var single = BuildImportedTrack(it);
+						var trRow = new Grid { ColumnSpacing = 10, Padding = new Thickness(8, 4, 8, 4) };
+						trRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+						trRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+						var trText = new TextBlock
+						{
+							Text = string.IsNullOrWhiteSpace(it.Artist) ? it.Title : $"{it.Title} - {it.Artist}",
+							FontSize = 12.5,
+							TextTrimming = TextTrimming.CharacterEllipsis,
+							VerticalAlignment = VerticalAlignment.Center
+						};
+						Grid.SetColumn(trText, 0);
+						trRow.Children.Add(trText);
+
+						var playOneBtn = CreatePillButton(Loc.T("仅播单曲"));
+						playOneBtn.Click += (_, _) =>
+						{
+							if (string.IsNullOrWhiteSpace(single.FilePath)) return;
+							var engine = AudioEngine.Instance;
+							engine?.SetQueue(new[] { single }, 0);
+							engine?.PlayTrack(single);
+						};
+						Grid.SetColumn(playOneBtn, 1);
+						trRow.Children.Add(playOneBtn);
+
+						tracksPanel.Children.Add(trRow);
+					}
+				}
+			};
+			actionRow.Children.Add(toggleTracksBtn);
+
+			var removeBtn = CreatePillButton(Loc.T("移除"));
+			string removeKey = imported.Key;
+			long removePid = imported.PlaylistId;
+			removeBtn.Click += (_, _) =>
+			{
+				settingsSvc.Update(s =>
+				{
+					if (s.ImportedStreamingPlaylists == null) return;
+					s.ImportedStreamingPlaylists.RemoveAll(p =>
+						(!string.IsNullOrEmpty(removeKey) && string.Equals(p.Key, removeKey, StringComparison.Ordinal)) ||
+						(string.IsNullOrEmpty(removeKey) && p.PlaylistId == removePid));
+				});
+				Render();
+			};
+			actionRow.Children.Add(removeBtn);
+
+			Grid.SetColumn(actionRow, 1);
+			topRow.Children.Add(actionRow);
+
+			itemStack.Children.Add(topRow);
+			itemStack.Children.Add(tracksPanel);
+			itemCard.Child = itemStack;
+			sectionStack.Children.Add(itemCard);
+		}
+
+		sectionCard.Child = sectionStack;
+		_rootStack.Children.Add(sectionCard);
 	}
 
 	// ── Shared Song Row (tightened Title/Artist-to-Album spacing + Heart Favorite Button) ──
@@ -1446,7 +1647,15 @@ public sealed class LibraryBrowsePage : Page
 	{
 		var card = CreateGlassCard(new Thickness(14, 12, 14, 12));
 		var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-		row.Children.Add(FluentIconFactory.Create(icon, 24));
+		string outlineKey = icon switch
+		{
+			FluentIconKind.MusicHero => "artists",
+			FluentIconKind.AlbumGrid => "albums",
+			FluentIconKind.NowPlaying => "songs",
+			FluentIconKind.FolderScan => "library",
+			_ => "songs"
+		};
+		row.Children.Add(FluentIconFactory.CreateOutlineNavIcon(outlineKey, 24));
 		var sp = new StackPanel { Spacing = 1 };
 		sp.Children.Add(new TextBlock { Text = value, FontSize = 20, FontWeight = FontWeights.Bold });
 		sp.Children.Add(new TextBlock { Text = label, FontSize = 12, Opacity = 0.72 });

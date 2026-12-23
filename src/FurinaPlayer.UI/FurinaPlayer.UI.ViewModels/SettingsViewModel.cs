@@ -681,6 +681,8 @@ public class SettingsViewModel : ObservableObject
 
 	public event Action? DefaultsRestored;
 
+	public event Action? SettingsImported;
+
 	public event Action<BackgroundMaterial>? MaterialChanged;
 
 	public event Action? AlbumCoverUpdated;
@@ -1544,7 +1546,7 @@ public class SettingsViewModel : ObservableObject
 		Load();
 		DynamicWallpaperChanged?.Invoke();
 		PetLyricStyleChanged?.Invoke();
-		DefaultsRestored?.Invoke();
+		SettingsImported?.Invoke();
 	}
 
 	public async Task<(int RemovedMissingTracks, int ClearedCoverFiles, long FreedBytes)> ClearLibraryCacheAsync()

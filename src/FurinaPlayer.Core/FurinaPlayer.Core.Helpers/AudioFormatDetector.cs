@@ -85,14 +85,22 @@ public static class AudioFormatDetector
 		try
 		{
 			using FileStream fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-			Span<byte> buffer = stackalloc byte[16];
+			Span<byte> buffer = stackalloc byte[36];
 			int num = fileStream.Read(buffer);
 			if (num >= 4)
 			{
 				string text = Encoding.ASCII.GetString(buffer.Slice(0, Math.Min(num, 8)));
-				if (text.StartsWith("OggS", StringComparison.Ordinal) && num >= 28)
+				if (text.StartsWith("OggS", StringComparison.Ordinal))
 				{
-					return (audioFormat == AudioFormat.Opus) ? AudioFormat.Opus : AudioFormat.Ogg;
+					if ((num >= 36 && buffer.Slice(28, 8).SequenceEqual("OpusHead"u8)) || audioFormat == AudioFormat.Opus)
+					{
+						return AudioFormat.Opus;
+					}
+					return AudioFormat.Ogg;
+				}
+				if (num >= 8 && buffer.Slice(4, 4).SequenceEqual("ftyp"u8))
+				{
+					return AudioFormat.M4a;
 				}
 				foreach (KeyValuePair<string, AudioFormat> item in ByMagic)
 				{

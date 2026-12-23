@@ -1009,6 +1009,40 @@ public class EditorViewModel : ObservableObject
 		}
 	}
 
+	public void ReloadFromSettings()
+	{
+		AppSettings? appSettings = SettingsService?.Load();
+		if (appSettings == null) return;
+
+		List<Vst3PluginState> cloned = Vst3SyncHub.CloneList(appSettings.Vst3Plugins ?? new List<Vst3PluginState>());
+		Vst3Plugins = new ObservableCollection<Vst3PluginState>(cloned);
+		_lastCommittedVst3FullSignature = Vst3SyncHub.BuildFullSignature(Vst3Plugins);
+		_lastCommittedEnabledPaths = new HashSet<string>(
+			Vst3Plugins.Where((Vst3PluginState p) => p != null && p.Enabled && !string.IsNullOrWhiteSpace(p.Path)).Select((Vst3PluginState p) => p.Path),
+			StringComparer.OrdinalIgnoreCase);
+
+		_suppressLegacyReverbPreview = true;
+		try
+		{
+			ReverbEnabled = appSettings.ReverbEnabled;
+			ReverbMix = appSettings.ReverbMix;
+			ReverbPreset = string.IsNullOrEmpty(appSettings.ReverbPreset) ? "房间" : appSettings.ReverbPreset;
+			SpatialWidth = appSettings.SpatialWidth;
+			SpatialModulation = appSettings.SpatialModulation;
+			SpatialPredelayMs = appSettings.SpatialPredelayMs;
+			Equalizer.Gains = (double[])(appSettings.EqGains ?? new double[10]).Clone();
+		}
+		finally
+		{
+			_suppressLegacyReverbPreview = false;
+		}
+		Preview.SetEqGains(Equalizer.Gains);
+		ApplyPreviewVst3IfChanged(force: true);
+		Vst3SyncHub.PushToEngine(_engine, Vst3Plugins.ToList());
+		Vst3SyncHub.Publish(this, Vst3Plugins);
+		Vst3StatusText = Loc.T("已从备份同步效果组插件与参数");
+	}
+
 	public void ResetDefaults()
 	{
 		bool hadActiveOrEnabled = false;

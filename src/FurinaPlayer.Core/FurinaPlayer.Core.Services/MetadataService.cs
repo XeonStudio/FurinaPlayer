@@ -167,23 +167,51 @@ public class MetadataService
 		return SaveCoverBytesToCache(array, cacheDir);
 	}
 
+	public void ClearCoverCache() => _savedCoverHashCache.Clear();
+
 	private string? SaveCoverBytesToCache(byte[] array, string cacheDir)
 	{
 		try
 		{
 			string ext = DetectImageExtension(array);
 			string hashHex = Convert.ToHexString(SHA1.HashData(array)).ToLowerInvariant().Substring(0, 16);
-			if (_savedCoverHashCache.TryGetValue(hashHex, out string? cachedPath))
+			string cacheKey = $"{cacheDir}|{hashHex}";
+			if (_savedCoverHashCache.TryGetValue(cacheKey, out string? cachedPath))
 			{
-				return cachedPath;
+				if (File.Exists(cachedPath))
+				{
+					return cachedPath;
+				}
+				_savedCoverHashCache.TryRemove(cacheKey, out _);
 			}
 			Directory.CreateDirectory(cacheDir);
 			string targetPath = Path.Combine(cacheDir, "cover_" + hashHex + ext);
 			if (!File.Exists(targetPath))
 			{
-				File.WriteAllBytes(targetPath, array);
+				string tmpPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+				try
+				{
+					File.WriteAllBytes(tmpPath, array);
+					File.Move(tmpPath, targetPath, overwrite: false);
+				}
+				catch (IOException) when (File.Exists(targetPath))
+				{
+				}
+				finally
+				{
+					try
+					{
+						if (File.Exists(tmpPath))
+						{
+							File.Delete(tmpPath);
+						}
+					}
+					catch
+					{
+					}
+				}
 			}
-			_savedCoverHashCache.TryAdd(hashHex, targetPath);
+			_savedCoverHashCache[cacheKey] = targetPath;
 			return targetPath;
 		}
 		catch

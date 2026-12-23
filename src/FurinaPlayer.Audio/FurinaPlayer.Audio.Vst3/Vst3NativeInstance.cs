@@ -1750,6 +1750,15 @@ public sealed class Vst3NativeInstance : IDisposable
 		}
 		try
 		{
+			_paramChanges.Clear();
+			_inFlightParamChanges.Clear();
+			_outputParamChanges.Clear();
+		}
+		catch
+		{
+		}
+		try
+		{
 			if (_paramChangesCcw != IntPtr.Zero)
 			{
 				Marshal.Release(_paramChangesCcw);

@@ -173,7 +173,6 @@ public sealed class DspSampleProvider : ISampleProvider
 		}
 		LatestInputPeakDb = (inMax > 0.00001f) ? Math.Max(-60.0, 20.0 * Math.Log10(inMax)) : -60.0;
 
-		_equalizer.ProcessInterleaved(scratch, WaveFormat.Channels);
 		_timbreEqualizer.ProcessInterleaved(scratch, WaveFormat.Channels);
 		_widener.ProcessInterleaved(scratch, WaveFormat.Channels);
 		_spatial.ProcessInterleaved(scratch, WaveFormat.Channels);

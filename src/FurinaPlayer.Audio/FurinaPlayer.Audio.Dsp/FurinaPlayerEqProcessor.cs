@@ -10,7 +10,7 @@ namespace FurinaPlayer.Audio.Dsp;
 public sealed class FurinaPlayerEqProcessor
 {
     private readonly List<FurinaPlayerBiquadFilter> _userBands = new();
-    private readonly List<FurinaPlayerBiquadFilter> _calibrationBands = new();
+    private volatile FurinaPlayerBiquadFilter[] _calibrationBands = Array.Empty<FurinaPlayerBiquadFilter>();
 
     private readonly double[] _targetGains = new double[10];
     private readonly double[] _smoothedGains = new double[10];
@@ -104,10 +104,11 @@ public sealed class FurinaPlayerEqProcessor
         }
         if (_calibrationEnabled)
         {
+            var calBands = _calibrationBands;
             total += _calibrationPreampDb;
-            for (int j = 0; j < _calibrationBands.Count; j++)
+            for (int j = 0; j < calBands.Length; j++)
             {
-                total += _calibrationBands[j].CalculateResponseDb(frequency, _sampleRate);
+                total += calBands[j].CalculateResponseDb(frequency, _sampleRate);
             }
         }
         return total;
@@ -121,7 +122,8 @@ public sealed class FurinaPlayerEqProcessor
             band.UpdateCoefficients(_sampleRate);
             band.Reset();
         }
-        foreach (var band in _calibrationBands)
+        var calBands = _calibrationBands;
+        foreach (var band in calBands)
         {
             band.UpdateCoefficients(_sampleRate);
             band.Reset();
@@ -131,7 +133,8 @@ public sealed class FurinaPlayerEqProcessor
     public void Reset()
     {
         foreach (var band in _userBands) band.Reset();
-        foreach (var band in _calibrationBands) band.Reset();
+        var calBands = _calibrationBands;
+        foreach (var band in calBands) band.Reset();
     }
 
     public void SetBandGain(int index, double gainDb)
@@ -143,6 +146,18 @@ public sealed class FurinaPlayerEqProcessor
             _userBands[index].GainDb = gainDb;
             _userBands[index].UpdateCoefficients(_sampleRate);
         }
+    }
+
+    public void UpdateUserBand(int index, FurinaPlayerFilterType type, double freqHz, double gainDb, double q, bool enabled)
+    {
+        if (index < 0 || index >= _userBands.Count) return;
+        var band = _userBands[index];
+        band.FilterType = type;
+        band.FrequencyHz = freqHz;
+        band.GainDb = gainDb;
+        band.Q = q;
+        band.Enabled = enabled;
+        band.UpdateCoefficients(_sampleRate > 0 ? _sampleRate : 48000.0);
     }
 
     public void SetAllBandGains(double[] gains)
@@ -159,16 +174,19 @@ public sealed class FurinaPlayerEqProcessor
     /// </summary>
     public void SetCalibrationBands(IEnumerable<FurinaPlayerBiquadFilter> bands, double preampDb = 0.0)
     {
-        _calibrationBands.Clear();
         CalibrationPreampDb = preampDb;
-        if (bands != null)
+        if (bands == null)
         {
-            foreach (var b in bands)
-            {
-                b.UpdateCoefficients(_sampleRate);
-                _calibrationBands.Add(b);
-            }
+            _calibrationBands = Array.Empty<FurinaPlayerBiquadFilter>();
+            return;
         }
+        var next = new List<FurinaPlayerBiquadFilter>();
+        foreach (var b in bands)
+        {
+            b.UpdateCoefficients(_sampleRate);
+            next.Add(b);
+        }
+        _calibrationBands = next.ToArray();
     }
 
     /// <summary>
@@ -181,7 +199,7 @@ public sealed class FurinaPlayerEqProcessor
 
     public void ClearCalibration()
     {
-        _calibrationBands.Clear();
+        _calibrationBands = Array.Empty<FurinaPlayerBiquadFilter>();
         CalibrationPreampDb = 0.0;
     }
 
@@ -189,8 +207,10 @@ public sealed class FurinaPlayerEqProcessor
     {
         if (count <= 0 || channels <= 0) return;
 
+        var calBands = _calibrationBands;
+
         // Bypass check: if completely bypassed and crossfade reached 0, skip DSP
-        if (!_enabled && _bypassMix <= 0.001f && (!_calibrationEnabled || _calibrationBands.Count == 0))
+        if (!_enabled && _bypassMix <= 0.001f && (!_calibrationEnabled || calBands.Length == 0))
         {
             return;
         }
@@ -229,12 +249,12 @@ public sealed class FurinaPlayerEqProcessor
                 s = dry * (1.0f - _bypassMix) + s * _bypassMix;
 
                 // 2. Headphone Calibration Cascade Stage (runs independent of style EQ)
-                if (_calibrationEnabled && _calibrationBands.Count > 0)
+                if (_calibrationEnabled && calBands.Length > 0)
                 {
                     s *= _calibrationPreampLinear;
-                    for (int cb = 0; cb < _calibrationBands.Count; cb++)
+                    for (int cb = 0; cb < calBands.Length; cb++)
                     {
-                        s = _calibrationBands[cb].ProcessSample(s, ch);
+                        s = calBands[cb].ProcessSample(s, ch);
                     }
                 }
 

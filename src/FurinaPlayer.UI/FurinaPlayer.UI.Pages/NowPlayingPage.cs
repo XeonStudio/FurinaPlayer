@@ -372,17 +372,97 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 		}
 	}
 
+	private bool _webViewEventsAttached;
+
 	private void OnUnloaded(object sender, RoutedEventArgs e)
 	{
 		_isUnloaded = true;
 		Loc.LanguageChanged -= OnLocLanguageChanged;
 		StopMeterTimer();
 		CancelPendingEnvelopeWork();
+		try
+		{
+			_queueCoverCts?.Cancel();
+			_queueCoverCts?.Dispose();
+		}
+		catch
+		{
+		}
+		_queueCoverCts = null;
+		DetachWebViewEvents();
 		if (ViewModel != null)
 		{
 			ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
 		}
 		Lyrics.Detach();
+	}
+
+	private void AttachWebViewEvents(WebView2 webView)
+	{
+		if (_webViewEventsAttached || webView.CoreWebView2 == null) return;
+		try
+		{
+			webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+			webView.CoreWebView2.ContainsFullScreenElementChanged += OnWebViewContainsFullScreenElementChanged;
+			webView.NavigationCompleted += OnWebViewNavigationCompleted;
+			_webViewEventsAttached = true;
+		}
+		catch
+		{
+		}
+	}
+
+	private void DetachWebViewEvents()
+	{
+		if (!_webViewEventsAttached || _webView == null) return;
+		try
+		{
+			if (_webView.CoreWebView2 != null)
+			{
+				_webView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
+				_webView.CoreWebView2.ContainsFullScreenElementChanged -= OnWebViewContainsFullScreenElementChanged;
+			}
+		}
+		catch
+		{
+		}
+		try
+		{
+			_webView.NavigationCompleted -= OnWebViewNavigationCompleted;
+		}
+		catch
+		{
+		}
+		_webViewEventsAttached = false;
+	}
+
+	private void OnWebViewContainsFullScreenElementChanged(CoreWebView2 sender, object args)
+	{
+		bool isFs = _webView?.CoreWebView2?.ContainsFullScreenElement ?? false;
+		DispatcherQueue.TryEnqueue(() =>
+		{
+			if (_modeSwitchBtn != null)
+			{
+				_modeSwitchBtn.Visibility = isFs ? Visibility.Collapsed : Visibility.Visible;
+			}
+			WindowManager.FullscreenSlideshowRequested?.Invoke(isFs);
+		});
+	}
+
+	private void OnWebViewNavigationCompleted(WebView2 sender, CoreWebView2NavigationCompletedEventArgs e)
+	{
+		if (!e.IsSuccess || _isUnloaded) return;
+		int navGen = _webNavigationGeneration;
+		var dq = this.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
+		dq?.TryEnqueue(async () =>
+		{
+			await Task.Delay(350);
+			if (!_dawReady && !_isUnloaded && navGen == _webNavigationGeneration && _webView?.CoreWebView2 != null)
+			{
+				_dawReady = true;
+				SendFullDawState();
+			}
+		});
 	}
 
 	private StackPanel? _noLyricsPlaceholder;
@@ -846,6 +926,7 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 		{
 			if (_webView.CoreWebView2 != null)
 			{
+				AttachWebViewEvents(_webView);
 				string cur = _webView.Source?.ToString() ?? "";
 				if (!cur.StartsWith(targetUri, StringComparison.OrdinalIgnoreCase))
 				{
@@ -929,34 +1010,7 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 			_webView.CoreWebView2.Settings.AreDevToolsEnabled = true;
 			_webView.CoreWebView2.Settings.IsScriptEnabled = true;
 
-			_webView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
-			_webView.CoreWebView2.ContainsFullScreenElementChanged += (s, e) =>
-			{
-				bool isFs = _webView?.CoreWebView2?.ContainsFullScreenElement ?? false;
-				DispatcherQueue.TryEnqueue(() =>
-				{
-					if (_modeSwitchBtn != null)
-					{
-						_modeSwitchBtn.Visibility = isFs ? Visibility.Collapsed : Visibility.Visible;
-					}
-					WindowManager.FullscreenSlideshowRequested?.Invoke(isFs);
-				});
-			};
-			_webView.NavigationCompleted += (s, e) =>
-			{
-				if (!e.IsSuccess || _isUnloaded) return;
-				int navGen = _webNavigationGeneration;
-				var dq = this.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
-				dq?.TryEnqueue(async () =>
-				{
-					await Task.Delay(350);
-					if (!_dawReady && !_isUnloaded && navGen == _webNavigationGeneration && _webView?.CoreWebView2 != null)
-					{
-						_dawReady = true;
-						SendFullDawState();
-					}
-				});
-			};
+			AttachWebViewEvents(_webView);
 
 			_dawReady = false;
 			_completedEnvelopeKey = null;
@@ -985,7 +1039,7 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 			var dq = this.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
 			if (dq == null) return;
 			_meterTimer = dq.CreateTimer();
-			_meterTimer.Interval = TimeSpan.FromMilliseconds(50);
+			_meterTimer.Interval = TimeSpan.FromMilliseconds(33);
 			_meterTimer.Tick += OnMeterTimerTick;
 		}
 		if (!_meterTimer.IsRunning)
@@ -1084,7 +1138,9 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 			float correlation = isPlaying ? SanitizeFinite(meters.PhaseCorrelation, 1.0f) : 1.0f;
 			double energy = isPlaying ? Math.Clamp(SanitizeFinite((rmsDb + 60.0) / 60.0, 0.0), 0.0, 1.0) : 0.0;
 			float[] bands = isPlaying ? SanitizeFiniteArray(meters.Bands) : Array.Empty<float>();
-			float[] vectorPoints = isPlaying ? SanitizeFiniteArray(meters.VectorPoints) : Array.Empty<float>();
+			float[] vectorPoints = (isPlaying && s_currentMode != LyricsPageMode.PowerPoint)
+				? SanitizeFiniteArray(meters.VectorPoints)
+				: Array.Empty<float>();
 
 			PostDawMessage(new
 			{
@@ -1436,7 +1492,11 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 				}
 				break;
 			case "cycleRepeat":
-				DispatcherQueue.TryEnqueue(() => ViewModel?.CycleModeCommand?.Execute(null));
+				DispatcherQueue.TryEnqueue(() =>
+				{
+					ViewModel?.CycleModeCommand?.Execute(null);
+					SendDawPlaybackState();
+				});
 				break;
 			case "setRepeat":
 				if (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("mode", out var modeProp))
@@ -1444,14 +1504,16 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 					string mode = modeProp.GetString() ?? "off";
 					DispatcherQueue.TryEnqueue(() =>
 					{
-						if (ViewModel?.Engine != null)
+						if (ViewModel != null)
 						{
-							ViewModel.Engine.Mode = mode switch
+							PlaybackMode nextMode = mode switch
 							{
 								"one" => PlaybackMode.RepeatOne,
 								"all" => PlaybackMode.RepeatAll,
 								_ => PlaybackMode.Sequential
 							};
+							ViewModel.SetPlaybackMode(nextMode);
+							SendDawPlaybackState();
 						}
 					});
 				}
@@ -1461,11 +1523,44 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 				{
 					if (ViewModel?.Engine != null)
 					{
-						ViewModel.Engine.Mode = ViewModel.Engine.Mode == PlaybackMode.Shuffle
+						PlaybackMode nextMode = ViewModel.Engine.Mode == PlaybackMode.Shuffle
 							? PlaybackMode.Sequential
 							: PlaybackMode.Shuffle;
+						ViewModel.SetPlaybackMode(nextMode);
+						SendDawPlaybackState();
 					}
 				});
+				break;
+			case "playIndex":
+				if (payload.ValueKind == JsonValueKind.Object)
+				{
+					int idx = -1;
+					if (payload.TryGetProperty("index", out var idxProp))
+					{
+						if (idxProp.ValueKind == JsonValueKind.Number) idx = idxProp.GetInt32();
+						else if (idxProp.ValueKind == JsonValueKind.String && int.TryParse(idxProp.GetString(), out int parsedIdx)) idx = parsedIdx;
+					}
+					else if (payload.TryGetProperty("queueId", out var qidProp))
+					{
+						string qid = qidProp.GetString() ?? "";
+						var parts = qid.Split('_');
+						if (parts.Length >= 3 && int.TryParse(parts[^1], out int parsedTail))
+						{
+							idx = parsedTail;
+						}
+					}
+					if (idx >= 0)
+					{
+						DispatcherQueue.TryEnqueue(() =>
+						{
+							if (ViewModel?.Engine != null && idx >= 0 && idx < ViewModel.Engine.Queue.Count)
+							{
+								ViewModel.Engine.PlayTrack(ViewModel.Engine.Queue[idx]);
+								SendDawPlaybackState();
+							}
+						});
+					}
+				}
 				break;
 			case "queue:playTrack":
 			case "queue:playItem":
@@ -2662,23 +2757,43 @@ public sealed class NowPlayingPage : Page, IComponentConnector
 				array[i] = readOnlyList[i].Path;
 			}
 			string content = await ViewModel.ImportLyricsBatchAsync(array);
-			await new ContentDialog
+			if (XamlRoot != null)
 			{
-				Title = Loc.T("歌词批量导入"),
-				Content = content,
-				CloseButtonText = Loc.T("好"),
-				XamlRoot = XamlRoot
-			}.ShowAsync();
+				try
+				{
+					await new ContentDialog
+					{
+						Title = Loc.T("歌词批量导入"),
+						Content = content,
+						CloseButtonText = Loc.T("好"),
+						XamlRoot = XamlRoot
+					}.ShowAsync();
+				}
+				catch (Exception dlgEx)
+				{
+					Debug.WriteLine($"OnBatchImportLyricsClick dialog failed: {dlgEx.Message}");
+				}
+			}
 		}
 		catch (Exception ex)
 		{
-			await new ContentDialog
+			if (XamlRoot != null)
 			{
-				Title = Loc.T("歌词批量导入"),
-				Content = Loc.T("导入失败：") + ex.Message,
-				CloseButtonText = Loc.T("好"),
-				XamlRoot = XamlRoot
-			}.ShowAsync();
+				try
+				{
+					await new ContentDialog
+					{
+						Title = Loc.T("歌词批量导入"),
+						Content = Loc.T("导入失败：") + ex.Message,
+						CloseButtonText = Loc.T("好"),
+						XamlRoot = XamlRoot
+					}.ShowAsync();
+				}
+				catch (Exception dlgEx)
+				{
+					Debug.WriteLine($"OnBatchImportLyricsClick error dialog failed: {dlgEx.Message}");
+				}
+			}
 		}
 	}
 

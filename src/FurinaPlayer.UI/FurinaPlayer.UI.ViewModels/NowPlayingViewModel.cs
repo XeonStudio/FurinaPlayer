@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -663,7 +663,7 @@ public class NowPlayingViewModel : ObservableObject
 		{
 			RunOnUiThread(() =>
 			{
-				if (volume != v && v > 0)
+				if (volume != v && v >= 0)
 				{
 					volume = v;
 					OnPropertyChanged(__KnownINotifyPropertyChangedArgs.Volume);
@@ -893,6 +893,12 @@ public class NowPlayingViewModel : ObservableObject
 				CurrentLyricIndex = -1;
 				LyricSource = track != null ? Loc.T("正在加载歌词…") : string.Empty;
 			}
+			else if (_engine.Position < TimeSpan.FromSeconds(1.5) && Position > TimeSpan.FromSeconds(3.0))
+			{
+				Position = TimeSpan.Zero;
+				PositionPercent = 0.0;
+				CurrentLyricIndex = -1;
+			}
 			Task.Run((Func<Task?>)LoadLyricsAsync);
 
 			ResolveStreamingCoverIfNeeded(track);
@@ -1084,8 +1090,15 @@ public class NowPlayingViewModel : ObservableObject
 
 	private void HandlePositionChanged(TimeSpan pos)
 	{
+		long? sourceTrackId = _engine.CurrentTrack?.Id;
 		RunOnUiThread(() =>
 		{
+			if ((sourceTrackId.HasValue && CurrentTrack != null && CurrentTrack.Id != sourceTrackId.Value) ||
+				(_engine.CurrentTrack != null && CurrentTrack != null && _engine.CurrentTrack.Id != CurrentTrack.Id) ||
+				(_engine.State == PlaybackState.Stopped && !_engine.Session.IsRestorePending && pos > TimeSpan.Zero))
+			{
+				return;
+			}
 			if (Duration <= TimeSpan.Zero)
 			{
 				long nowTicks = Environment.TickCount64;
@@ -1166,9 +1179,14 @@ public class NowPlayingViewModel : ObservableObject
 	[RelayCommand]
 	private void CycleMode()
 	{
-		_engine.Mode = (PlaybackMode)((int)(_engine.Mode + 1) % 4);
-		_settingsService?.Update(s => s.PlaybackMode = _engine.Mode);
-		ModeText = _engine.Mode switch
+		SetPlaybackMode((PlaybackMode)((int)(_engine.Mode + 1) % 4));
+	}
+
+	public void SetPlaybackMode(PlaybackMode mode)
+	{
+		_engine.Mode = mode;
+		_settingsService?.Update(s => s.PlaybackMode = mode);
+		ModeText = mode switch
 		{
 			PlaybackMode.Sequential => Loc.T("顺序播放"),
 			PlaybackMode.RepeatOne => Loc.T("单曲循环"),
@@ -1248,6 +1266,27 @@ public class NowPlayingViewModel : ObservableObject
 		Speed = 1.0;
 		EqGains = new double[10];
 		_engine.SetEqGains(EqGains);
+	}
+
+	public void ReloadFromSettings()
+	{
+		AppSettings? s = _settingsService?.Load();
+		if (s == null) return;
+		Volume = Math.Clamp(s.Volume, 0, 100);
+		Speed = s.PlaybackSpeed > 0.0 ? s.PlaybackSpeed : 1.0;
+		EqGains = (double[])(s.EqGains ?? new double[10]).Clone();
+		_engine.SetEqGains(EqGains);
+		_engine.Mode = s.PlaybackMode;
+		ModeText = s.PlaybackMode switch
+		{
+			PlaybackMode.Sequential => Loc.T("顺序播放"),
+			PlaybackMode.RepeatOne => Loc.T("单曲循环"),
+			PlaybackMode.RepeatAll => Loc.T("列表循环"),
+			PlaybackMode.Shuffle => Loc.T("随机播放"),
+			_ => Loc.T("顺序播放"),
+		};
+		OnPropertyChanged(nameof(LyricFontFamily));
+		OnPropertyChanged(nameof(LyricFontFilePath));
 	}
 
 	public async Task LoadRecentAsync(int count = 30)

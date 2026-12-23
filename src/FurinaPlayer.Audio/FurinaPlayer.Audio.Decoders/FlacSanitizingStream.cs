@@ -14,6 +14,7 @@ public sealed class FlacSanitizingStream : Stream
 	private readonly FileStream _file;
 	private readonly List<(long virtualStart, long fileStart, long length)> _segments = new();
 	private readonly long _totalLength;
+	private readonly long _lastMetaHeaderVirtOffset = -1;
 	private long _position;
 	private readonly object _lock = new();
 
@@ -77,6 +78,7 @@ public sealed class FlacSanitizingStream : Stream
 		}
 
 		// Filter out oversized picture blocks
+		bool removedLastBlock = blocks.Exists(b => b.type == 6 && b.length > 512 * 1024 && b.isLast);
 		var keepBlocks = blocks.FindAll(b => !(b.type == 6 && b.length > 512 * 1024));
 
 		long curVirt = 0;
@@ -88,6 +90,10 @@ public sealed class FlacSanitizingStream : Stream
 		for (int i = 0; i < keepBlocks.Count; i++)
 		{
 			var b = keepBlocks[i];
+			if (removedLastBlock && i == keepBlocks.Count - 1)
+			{
+				_lastMetaHeaderVirtOffset = curVirt;
+			}
 			_segments.Add((curVirt, b.offset, 4 + b.length));
 			curVirt += 4 + b.length;
 		}
@@ -163,9 +169,16 @@ public sealed class FlacSanitizingStream : Stream
 				long inSegOffset = _position - seg.virtualStart;
 				int toRead = (int)Math.Min(count, seg.length - inSegOffset);
 
+				long readStart = _position;
 				_file.Position = seg.fileStart + inSegOffset;
 				int r = _file.Read(buffer, offset + totalRead, toRead);
 				if (r <= 0) break;
+
+				if (_lastMetaHeaderVirtOffset >= readStart && _lastMetaHeaderVirtOffset < readStart + r)
+				{
+					int patchIdx = offset + totalRead + (int)(_lastMetaHeaderVirtOffset - readStart);
+					buffer[patchIdx] |= 0x80;
+				}
 
 				totalRead += r;
 				_position += r;

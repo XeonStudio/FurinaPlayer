@@ -387,7 +387,12 @@ public static class OfflineEffectRenderer
 		while (num2 < num)
 		{
 			ct.ThrowIfCancellationRequested();
-			int num3 = audioFileReader.Read(array2, 0, array2.Length) / channels;
+			int toRead = (int)Math.Min(array2.Length, (num - num2) * channels);
+			if (toRead <= 0)
+			{
+				break;
+			}
+			int num3 = audioFileReader.Read(array2, 0, toRead) / channels;
 			if (num3 <= 0)
 			{
 				break;

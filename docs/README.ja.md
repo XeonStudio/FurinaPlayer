@@ -10,7 +10,7 @@ WinUI 3 と .NET 8 で構築された Windows 向けロスレス音楽プレー�
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
-[![Version](https://img.shields.io/badge/Release-v1.36.01.0002.1215-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
+[![Version](https://img.shields.io/badge/Release-v1.37.04.0012.1223-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-22C55E?style=flat-square)](../LICENSE)
 
 </div>
@@ -50,7 +50,7 @@ WASAPI（共有/排他）および ASIO 上で動作する `FurinaPlayerDspChain
 
 画面隅に常駐する軽量デスクトップペット（透過 360x320 の 6 キャラクター、歌詞フォント・バブル設定対応）と 8 言語ローカライズも備えています。
 
-1. [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) から `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip` をダウンロードし、解凍して `FurinaPlayer.exe` を起動します（.NET 8 ランタイムと LibVLC 同梱）。
+1. [Releases](https://github.com/XeonStudio/FurinaPlayer/releases) から `FurinaPlayer-v1.37.04.0012.1223-win-x64.zip` をダウンロードし、解凍して `FurinaPlayer.exe` を起動します（.NET 8 ランタイムと LibVLC 同梱）。
 2. 動作要件：Windows 10 1809（Build 17763）または Windows 11、64 ビット（x64）。
 
 ```powershell

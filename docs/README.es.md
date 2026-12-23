@@ -10,7 +10,7 @@ Reproductor de audio lossless para Windows desarrollado con WinUI 3 y .NET 8, eq
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
-[![Version](https://img.shields.io/badge/Release-v1.36.01.0002.1215-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
+[![Version](https://img.shields.io/badge/Release-v1.37.04.0012.1223-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-22C55E?style=flat-square)](../LICENSE)
 
 </div>
@@ -50,7 +50,7 @@ Reproductor de audio lossless para Windows desarrollado con WinUI 3 y .NET 8, eq
 
 Incluye además una mascota de escritorio discreta (6 personajes transparentes 360x320 con personalización de fuente para letras) e interfaz en 8 idiomas.
 
-1. Descarga `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip` desde [Releases](https://github.com/XeonStudio/FurinaPlayer/releases), descomprime y ejecuta `FurinaPlayer.exe` (incluye el runtime .NET 8 y LibVLC).
+1. Descarga `FurinaPlayer-v1.37.04.0012.1223-win-x64.zip` desde [Releases](https://github.com/XeonStudio/FurinaPlayer/releases), descomprime y ejecuta `FurinaPlayer.exe` (incluye el runtime .NET 8 y LibVLC).
 2. Requisitos: Windows 10 1809 (Build 17763) o Windows 11, 64 bits (x64).
 
 ```powershell

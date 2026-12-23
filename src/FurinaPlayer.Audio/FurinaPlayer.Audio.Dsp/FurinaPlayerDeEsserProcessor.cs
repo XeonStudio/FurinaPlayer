@@ -30,6 +30,8 @@ public sealed class FurinaPlayerDeEsserProcessor
 
 	// Biquad 滤波系数 (带通用于检测，动态峰值用于主信号压制)
 	private double _b0, _b1, _b2, _a1, _a2;
+	private double _bpLx1, _bpLx2, _bpLx1_2, _bpLx2_2;
+	private double _bpRx1, _bpRx2, _bpRx1_2, _bpRx2_2;
 	private double _bpL1, _bpL2, _bpR1, _bpR2;
 	private double _bpL1_2, _bpL2_2, _bpR1_2, _bpR2_2;
 
@@ -121,6 +123,8 @@ public sealed class FurinaPlayerDeEsserProcessor
 
 	public void Reset()
 	{
+		_bpLx1 = _bpLx2 = _bpLx1_2 = _bpLx2_2 = 0.0;
+		_bpRx1 = _bpRx2 = _bpRx1_2 = _bpRx2_2 = 0.0;
 		_bpL1 = _bpL2 = _bpR1 = _bpR2 = _bpL1_2 = _bpL2_2 = _bpR1_2 = _bpR2_2 = 0.0;
 		_envelopeL = _envelopeR = 0.0f;
 		_gainReductionL = _gainReductionR = 0.0f;
@@ -160,17 +164,25 @@ public sealed class FurinaPlayerDeEsserProcessor
 			float inR = channels > 1 ? buffer[baseIdx + 1] : inL;
 
 			// 1. 4阶带通滤波提取齿音频带 (双极点级联，带外陡降40dB/dec，杜绝低频串扰)
-			double sL1 = _b0 * inL + _b1 * _bpL1 + _b2 * _bpL2 - _a1 * _bpL1 - _a2 * _bpL2;
+			double sL1 = _b0 * inL + _b1 * _bpLx1 + _b2 * _bpLx2 - _a1 * _bpL1 - _a2 * _bpL2;
+			_bpLx2 = _bpLx1;
+			_bpLx1 = inL;
 			_bpL2 = _bpL1;
 			_bpL1 = sL1;
-			double sibilanceL = _b0 * sL1 + _b1 * _bpL1_2 + _b2 * _bpL2_2 - _a1 * _bpL1_2 - _a2 * _bpL2_2;
+			double sibilanceL = _b0 * sL1 + _b1 * _bpLx1_2 + _b2 * _bpLx2_2 - _a1 * _bpL1_2 - _a2 * _bpL2_2;
+			_bpLx2_2 = _bpLx1_2;
+			_bpLx1_2 = sL1;
 			_bpL2_2 = _bpL1_2;
 			_bpL1_2 = sibilanceL;
 
-			double sR1 = _b0 * inR + _b1 * _bpR1 + _b2 * _bpR2 - _a1 * _bpR1 - _a2 * _bpR2;
+			double sR1 = _b0 * inR + _b1 * _bpRx1 + _b2 * _bpRx2 - _a1 * _bpR1 - _a2 * _bpR2;
+			_bpRx2 = _bpRx1;
+			_bpRx1 = inR;
 			_bpR2 = _bpR1;
 			_bpR1 = sR1;
-			double sibilanceR = _b0 * sR1 + _b1 * _bpR1_2 + _b2 * _bpR2_2 - _a1 * _bpR1_2 - _a2 * _bpR2_2;
+			double sibilanceR = _b0 * sR1 + _b1 * _bpRx1_2 + _b2 * _bpRx2_2 - _a1 * _bpR1_2 - _a2 * _bpR2_2;
+			_bpRx2_2 = _bpRx1_2;
+			_bpRx1_2 = sR1;
 			_bpR2_2 = _bpR1_2;
 			_bpR1_2 = sibilanceR;
 

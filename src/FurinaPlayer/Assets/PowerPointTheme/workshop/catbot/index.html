@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CatBot:3 · FurinaPlayer 歌词</title><link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="app.css"></head>
+<body>
+<main><div class="aviz-stage-shell"><canvas id="stage" class="aviz-stage" width="1920" height="1080" tabindex="0" aria-label="CatBot:3 音频可视化、封面和同步歌词"></canvas><canvas id="orbit" class="aviz-stage aviz-stage--orbit" width="1920" height="1080" aria-hidden="true"></canvas></div></main>
+<nav><button id="open-settings" aria-label="可视化设置">⚙</button></nav>
+<p id="status" role="status"></p>
+<dialog id="settings"><form method="dialog"><header><strong>CatBot:3 · 画面设置</strong><button value="close" aria-label="关闭设置">×</button></header>
+<label>画面配色<select id="tone"><option value="original">原版浅色</option><option value="dark">原版反色</option><option value="auto">跟随 FurinaPlayer</option></select></label>
+<div class="palette"><label>背景<input id="bg" type="color" value="#e8e4dc"></label><label>主色<input id="primary" type="color" value="#0f1c4a"></label><label>强调<input id="accent" type="color" value="#e6b817"></label><label>文字<input id="ink" type="color" value="#0a0a0a"></label></div>
+<label>频谱柱宽<input id="bar-width" type="range" min="1" max="12" value="6"></label>
+<label class="check"><input id="title-rolling" type="checkbox" checked>长标题滚动</label>
+<label>Action List<textarea id="actions" maxlength="12000" rows="7" spellcheck="false" placeholder='00:00 intro duration=5&#10;00:12 effect glow amount=30 duration=2'></textarea></label>
+<p>支持原版 BPM、配色、intro、text、subtitle、MashCard 与画面特效。同步歌词自动接入字幕卡片。</p>
+<p>使用原版 1400 段波形、480 段 RMS 和 16384 点频谱参数。音频统计在宿主分析任务中完成；没有结果时保留原版未加载状态。</p>
+<p>原作者 <a href="#credits" id="credits">CatBot:3</a> · FurinaPlayer 适配</p>
+<footer><button type="button" id="reset">恢复原版</button><button type="button" id="apply">应用</button></footer></form></dialog>
+<script src="app.js"></script></body></html>

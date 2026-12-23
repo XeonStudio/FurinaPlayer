@@ -10,7 +10,7 @@ WinUI 3와 .NET 8 기반 Windows용 로컬 및 스트리밍 무손실 음악 플
 
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D4?style=flat-square&logo=windows)](https://github.com/XeonStudio/FurinaPlayer)
 [![Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20WinUI%203-512BD4?style=flat-square&logo=dotnet)](https://github.com/XeonStudio/FurinaPlayer)
-[![Version](https://img.shields.io/badge/Release-v1.36.01.0002.1215-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
+[![Version](https://img.shields.io/badge/Release-v1.37.04.0012.1223-38BDF8?style=flat-square)](https://github.com/XeonStudio/FurinaPlayer/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-22C55E?style=flat-square)](../LICENSE)
 
 </div>
@@ -50,7 +50,7 @@ WASAPI(공유/단독) 및 ASIO 출력 위에서 `FurinaPlayerDspChain`이 14개 
 
 투명 배경 360x320 캐릭터 6종(글꼴 및 가사 말풍선 설정 지원)으로 구성된 경량 데스크톱 펫과 8개 언어 UI를 함께 제공합니다.
 
-1. [Releases](https://github.com/XeonStudio/FurinaPlayer/releases)에서 `FurinaPlayer-v1.36.01.0002.1215-win-x64.zip`을 내려받아 압축을 푼 뒤 `FurinaPlayer.exe`를 실행합니다(.NET 8 런타임 및 LibVLC 포함).
+1. [Releases](https://github.com/XeonStudio/FurinaPlayer/releases)에서 `FurinaPlayer-v1.37.04.0012.1223-win-x64.zip`을 내려받아 압축을 푼 뒤 `FurinaPlayer.exe`를 실행합니다(.NET 8 런타임 및 LibVLC 포함).
 2. 시스템 요구 사항: Windows 10 1809(Build 17763) 또는 Windows 11, 64비트(x64).
 
 ```powershell

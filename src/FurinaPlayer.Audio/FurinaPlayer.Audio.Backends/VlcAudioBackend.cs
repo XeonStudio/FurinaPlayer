@@ -31,7 +31,7 @@ internal sealed class VlcAudioBackend : IAudioBackend, ISwitchStoppableBackend, 
 
 	public int SampleRate => 0;
 
-	public TimeSpan Position => _vlc.Position;
+	public TimeSpan Position => (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _stoppedSinceOpen) != 0) ? TimeSpan.Zero : _vlc.Position;
 
 	public TimeSpan Duration => _vlc.Duration;
 

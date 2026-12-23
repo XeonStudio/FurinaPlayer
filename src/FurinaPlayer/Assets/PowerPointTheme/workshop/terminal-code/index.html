@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Terminal Code</title><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="session.css"></head>
+<body>
+<main class="terminal" aria-label="Terminal Code lyrics">
+  <section class="main-column">
+    <fieldset class="welcome"><legend><strong>FurinaPlayer Code</strong> <span>v1.0.9</span></legend>
+      <div class="welcome-content">
+        <div class="identity"><svg class="terminal-cat" viewBox="0 0 104 80" aria-hidden="true" shape-rendering="crispEdges">
+          <path class="cat-outline" d="M16 40V8h8v8h8v8h32v-8h8V8h8v32h8v24h-8v8H16v-8H8V40z"/>
+          <path class="cat-inner" d="M24 24v16h-8v16h8v8h48v-8h8V40h-8V24l-8 8H32z"/>
+          <path class="cat-ear" d="M24 24h8v8h-8zm40 0h8v8h-8z"/>
+          <g class="cat-eyes"><path d="M28 40h8v8h-8zm32 0h8v8h-8z"/></g>
+          <path class="cat-muzzle" d="M44 48h8v4h-8zm-4 8h8v4h-8zm8-4h4v4h-4zm4 4h8v4h-8z"/>
+          <path class="cat-whiskers" d="M0 48h16v4H0zm4 12h12v4H4zm76-12h16v4H80zm0 12h12v4H80z"/>
+          <path class="cat-spark" d="M92 12h4v8h8v4h-8v8h-4v-8h-8v-4h8z"/>
+        </svg><span id="companion-state">ready, meow.</span></div>
+        <div class="track"><p class="greeting"><span class="session-mark">✳</span> Now in your terminal.</p><h1 id="title">Ready when you are</h1><p id="artist">FurinaPlayer / Terminal Code</p><p id="album" class="album">LOCAL SESSION</p></div>
+      </div>
+      <div class="token-session" aria-label="Simulated tokens. No API calls or charges." title="Simulation: 4,096 tokens per audio second, based on playback position. No API calls or charges.">
+        <div class="token-run"><span class="spinner" aria-hidden="true">✳</span><span id="token-state">Ready.</span><span class="token-count">(↓ <span id="token-used">—</span> tokens)</span></div>
+        <div class="token-context"><span aria-hidden="true">└</span><span>simulated</span><span aria-hidden="true">·</span><span id="token-rate">4,096 tok/s</span><span aria-hidden="true">·</span><span><span id="token-percent">—</span> of <span id="token-total">unknown budget</span></span></div>
+      </div>
+      <div class="terminal-hints"><span><kbd>space</kbd> play / pause</span><span><kbd>click</kbd> seek to line</span><span id="lyric-format">TEXT MODE</span></div>
+    </fieldset>
+    <div class="command"><span class="prompt" aria-hidden="true">❯</span><span class="command-name">/lyrics</span> <span class="command-args">--follow --timestamps</span></div>
+    <div class="attached"><span class="dot" aria-hidden="true">●</span><span id="attached">Waiting for host</span></div>
+    <p class="subline" id="document-meta">UTF-8 · current track lyrics</p>
+    <div id="lyrics" class="lyrics" aria-label="Lyrics; click a line to seek"></div>
+    <div class="following" role="status"><span class="spinner" aria-hidden="true">✳</span><span id="follow-state">Waiting for session…</span><button id="play" type="button" disabled title="Space: play or pause">[space] play</button></div>
+    <section class="events" aria-label="Current theme session"><div class="command"><span class="prompt" aria-hidden="true">❯</span><span class="command-name">/session</span> <span class="command-args">--recent</span></div><ol id="events"></ol></section>
+  </section>
+  <aside class="side-column" aria-label="Playback information">
+    <div class="session"><p>SESSION <span>interactive</span></p><p>source <span id="provider">waiting</span></p><p>mode <span>lyrics / follow</span></p><p class="live"><span aria-hidden="true">●</span> <span id="live">IDLE</span></p></div>
+    <fieldset class="panel stream"><legend>AUDIO STREAM</legend>
+      <dl><dt>codec</dt><dd id="codec">—</dd><dt>rate</dt><dd id="sample-rate">—</dd><dt>depth</dt><dd id="bit-depth">—</dd><dt>output</dt><dd id="output-device">—</dd><dt>RG gain</dt><dd id="gain">—</dd></dl>
+      <p id="signal-path" class="signal-path">SOURCE → DECODER → OUTPUT</p><p id="output-detail" class="panel-note">Waiting for audio details</p>
+      <div class="meter"><span>PEAK</span><span class="meter-track"><i id="peak"></i></span><span id="peak-value">—</span></div>
+      <div class="meter"><span>RMS</span><span class="meter-track"><i id="rms"></i></span><span id="rms-value">—</span></div>
+      <p id="meter-source" class="panel-note">dBFS · input / pre-DSP</p>
+    </fieldset>
+    <fieldset class="panel spectrum-panel"><legend>SPECTRUM <span id="spectrum-state">waiting</span></legend><div id="spectrum" class="spectrum" role="img" aria-label="Host audio spectrum"></div><div class="spectrum-caption"><span>28 BANDS</span><span id="rate-state">RATE UNKNOWN</span></div><div class="axis"><span>LOW</span><span>MID</span><span>HIGH</span></div></fieldset>
+    <fieldset class="panel upcoming"><legend>NEXT LINES</legend><ol id="next-lines"></ol><p id="next-summary" class="panel-note">Waiting for lyrics</p><div class="lyric-map" id="lyric-map" aria-label="Lyric progress">················ 0%</div></fieldset>
+    <fieldset class="panel transport"><legend>PLAYHEAD <span>track time</span></legend>
+      <div class="transport-reading"><span id="position">00:00 / --:--</span><span id="remaining">--:-- left</span></div>
+      <div class="transport-track" aria-hidden="true"><span id="transport-progress"></span></div>
+      <div class="transport-scale" aria-hidden="true"><span>IN</span><span>·</span><span>·</span><span>MID</span><span>·</span><span>·</span><span>OUT</span></div>
+      <div class="transport-foot"><span>playback <strong id="playback-rate">—</strong></span><span>one track at a time.</span></div>
+    </fieldset>
+  </aside>
+  <footer class="shell-footer" aria-label="Session status">
+    <div class="shell-prompt"><span class="shell-user">furinaplayer@local</span><span class="shell-path">~/music</span><span class="prompt" aria-hidden="true">❯</span><span id="shell-command">waiting for a track</span><span class="shell-caret" aria-hidden="true">▏</span></div>
+    <span class="shell-signoff">made for listening <span aria-hidden="true">✳</span></span>
+  </footer>
+</main>
+<script src="app.js"></script>
+</body></html>

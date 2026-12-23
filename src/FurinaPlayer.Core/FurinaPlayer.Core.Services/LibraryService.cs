@@ -210,10 +210,19 @@ public class LibraryService : IDisposable
 		int failed = 0;
 		int processedCount = 0;
 
-		var existingTracks = await _db.Tracks
-			.AsNoTracking()
-			.Select(t => new { t.FilePath, t.FileSize, t.Title, t.Artist, t.DurationMilliseconds })
-			.ToListAsync(ct);
+		List<ExistingTrackInfo> existingTracks;
+		await _dbGate.WaitAsync(ct);
+		try
+		{
+			existingTracks = await _db.Tracks
+				.AsNoTracking()
+				.Select(t => new ExistingTrackInfo(t.FilePath, t.FileSize, t.Title, t.Artist, t.DurationMilliseconds))
+				.ToListAsync(ct);
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 
 		var existingPaths = new HashSet<string>(existingTracks.Select(t => NormalizePath(t.FilePath)), StringComparer.OrdinalIgnoreCase);
 		var existingFileSigs = new HashSet<string>(existingTracks.Where(t => t.FileSize > 0).Select(t => BuildFileSignature(t.FilePath, t.FileSize)), StringComparer.OrdinalIgnoreCase);
@@ -344,14 +353,31 @@ public class LibraryService : IDisposable
 		});
 	}
 
+	private sealed record ExistingTrackInfo(string FilePath, long FileSize, string Title, string Artist, long DurationMilliseconds);
+
+	private static bool IsNetworkUrl(string? path)
+	{
+		return !string.IsNullOrWhiteSpace(path) &&
+			(path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+			 path.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+	}
+
 	public async Task<List<Track>> GetAllTracksAsync()
 	{
-		return await ProjectSlimTracks(
-			_db.Tracks.AsNoTracking()
-				.OrderBy(t => t.Album)
-				.ThenBy(t => t.DiscNumber)
-				.ThenBy(t => t.TrackNumber))
-			.ToListAsync();
+		await _dbGate.WaitAsync();
+		try
+		{
+			return await ProjectSlimTracks(
+				_db.Tracks.AsNoTracking()
+					.OrderBy(t => t.Album)
+					.ThenBy(t => t.DiscNumber)
+					.ThenBy(t => t.TrackNumber))
+				.ToListAsync();
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 	}
 
 	public async Task UpdateTrackIntegrityAsync(long trackId, string? title, string? artist, string? album, string? embeddedLyrics, string? coverPath)
@@ -368,6 +394,11 @@ public class LibraryService : IDisposable
 			if (!string.IsNullOrWhiteSpace(coverPath)) existing.CoverPath = coverPath;
 			await _db.SaveChangesAsync();
 		}
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
+		}
 		finally
 		{
 			_dbGate.Release();
@@ -376,7 +407,15 @@ public class LibraryService : IDisposable
 
 	public async Task<Track?> GetTrackByIdAsync(long id)
 	{
-		return await _db.Tracks.FirstOrDefaultAsync((Track t) => t.Id == id);
+		await _dbGate.WaitAsync();
+		try
+		{
+			return await _db.Tracks.FirstOrDefaultAsync((Track t) => t.Id == id);
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 	}
 
 	public async Task<List<Track>> GetTracksAsync(string? search = null)
@@ -492,21 +531,37 @@ public class LibraryService : IDisposable
 
 	public async Task<List<Track>> GetRecentAsync(int limit = 50)
 	{
-		return await ProjectSlimTracks(
-			_db.Tracks.AsNoTracking()
-				.Where(t => t.LastPlayedAt != default(DateTime))
-				.OrderByDescending(t => t.LastPlayedAt)
-				.Take(limit))
-			.ToListAsync();
+		await _dbGate.WaitAsync();
+		try
+		{
+			return await ProjectSlimTracks(
+				_db.Tracks.AsNoTracking()
+					.Where(t => t.LastPlayedAt != default(DateTime))
+					.OrderByDescending(t => t.LastPlayedAt)
+					.Take(limit))
+				.ToListAsync();
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 	}
 
 	public async Task<List<Track>> GetFavoritesAsync()
 	{
-		return await ProjectSlimTracks(
-			_db.Tracks.AsNoTracking()
-				.Where(t => t.IsFavorite)
-				.OrderByDescending(t => t.AddedAt))
-			.ToListAsync();
+		await _dbGate.WaitAsync();
+		try
+		{
+			return await ProjectSlimTracks(
+				_db.Tracks.AsNoTracking()
+					.Where(t => t.IsFavorite)
+					.OrderByDescending(t => t.AddedAt))
+				.ToListAsync();
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 	}
 
 	public async Task<List<Album>> GetAlbumsAsync()
@@ -556,6 +611,11 @@ public class LibraryService : IDisposable
 				await _db.SaveChangesAsync();
 			}
 		}
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
+		}
 		finally
 		{
 			_dbGate.Release();
@@ -575,6 +635,11 @@ public class LibraryService : IDisposable
 				await _db.SaveChangesAsync();
 			}
 		}
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
+		}
 		finally
 		{
 			_dbGate.Release();
@@ -592,6 +657,11 @@ public class LibraryService : IDisposable
 				track.IsFavorite = !track.IsFavorite;
 				await _db.SaveChangesAsync();
 			}
+		}
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
 		}
 		finally
 		{
@@ -611,6 +681,11 @@ public class LibraryService : IDisposable
 				await _db.SaveChangesAsync();
 			}
 		}
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
+		}
 		finally
 		{
 			_dbGate.Release();
@@ -626,10 +701,10 @@ public class LibraryService : IDisposable
 			_db.ChangeTracker.AutoDetectChangesEnabled = false;
 			await _db.Tracks.AddRangeAsync(tracks, ct);
 			await _db.SaveChangesAsync(ct);
-			_db.ChangeTracker.Clear();
 		}
 		finally
 		{
+			_db.ChangeTracker.Clear();
 			_db.ChangeTracker.AutoDetectChangesEnabled = prevDetect;
 			_dbGate.Release();
 		}
@@ -661,39 +736,64 @@ public class LibraryService : IDisposable
 
 	public async Task<int> RemoveMissingFilesAsync()
 	{
-		List<Track> list = await _db.Tracks.ToListAsync();
-		int removed = 0;
-		foreach (Track item in list)
+		await _dbGate.WaitAsync();
+		try
 		{
-			if (!File.Exists(item.FilePath))
+			List<Track> list = await _db.Tracks.ToListAsync();
+			int removed = 0;
+			foreach (Track item in list)
 			{
-				_db.Tracks.Remove(item);
-				removed++;
+				if (IsNetworkUrl(item.FilePath))
+				{
+					continue;
+				}
+				if (string.IsNullOrWhiteSpace(item.FilePath) || !File.Exists(item.FilePath))
+				{
+					_db.Tracks.Remove(item);
+					removed++;
+				}
 			}
-		}
-		if (removed > 0)
-		{
-			await _dbGate.WaitAsync();
-			try
+			if (removed > 0)
 			{
 				await _db.SaveChangesAsync();
 			}
-			finally
-			{
-				_dbGate.Release();
-			}
+			return removed;
 		}
-		return removed;
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 	}
 
 	public async Task<int> CountAsync()
 	{
-		return await _db.Tracks.CountAsync();
+		await _dbGate.WaitAsync();
+		try
+		{
+			return await _db.Tracks.CountAsync();
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 	}
 
 	public async Task<List<Playlist>> GetPlaylistsAsync()
 	{
-		return await _db.Playlists.ToListAsync();
+		await _dbGate.WaitAsync();
+		try
+		{
+			return await _db.Playlists.ToListAsync();
+		}
+		finally
+		{
+			_dbGate.Release();
+		}
 	}
 
 	public async Task SavePlaylistAsync(Playlist playlist)
@@ -713,6 +813,11 @@ public class LibraryService : IDisposable
 			}
 			await _db.SaveChangesAsync();
 		}
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
+		}
 		finally
 		{
 			_dbGate.Release();
@@ -730,6 +835,11 @@ public class LibraryService : IDisposable
 				_db.Playlists.Remove(playlist);
 				await _db.SaveChangesAsync();
 			}
+		}
+		catch
+		{
+			_db.ChangeTracker.Clear();
+			throw;
 		}
 		finally
 		{
@@ -759,6 +869,7 @@ public class LibraryService : IDisposable
 				}
 			}
 		}
+		_metadata.ClearCoverCache();
 
 		await _dbGate.WaitAsync();
 		try

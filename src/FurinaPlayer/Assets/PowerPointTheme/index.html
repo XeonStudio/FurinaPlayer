@@ -5,8 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Microsoft PowerPoint - FurinaPlayer Presentation</title>
   <link rel="stylesheet" href="app.css?v=1.4.0">
+  <link rel="stylesheet" href="furinaplayer-styles.css?v=1.0.0">
   <script>
     (function() {
+      window.__pendingFurinaPlayerStageMessages = window.__pendingFurinaPlayerStageMessages || [];
+      window.__dispatchFurinaPlayerStageMessage = window.__dispatchFurinaPlayerStageMessage || null;
       if (window.chrome && window.chrome.webview) {
         window.chrome.webview.addEventListener('message', function(event) {
           var data = event.data;
@@ -15,17 +18,31 @@
           }
           window.dispatchEvent(new MessageEvent('message', { data: data }));
         });
-        var forward = function(data, targetOrigin) {
+        var sendToHost = function(data) {
           try {
             window.chrome.webview.postMessage(typeof data === 'object' ? JSON.stringify(data) : data);
           } catch(e) {
             window.chrome.webview.postMessage(data);
           }
         };
+        var forward = function(data, targetOrigin) {
+          if (data && typeof data === 'object' && typeof data.type === 'string' && data.type.indexOf('furinaplayer:stage-ui:') === 0) {
+            if (typeof window.__dispatchFurinaPlayerStageMessage === 'function') {
+              try { window.__dispatchFurinaPlayerStageMessage(data); } catch(e) {}
+            } else {
+              if (window.__pendingFurinaPlayerStageMessages.length > 64) {
+                window.__pendingFurinaPlayerStageMessages.shift();
+              }
+              window.__pendingFurinaPlayerStageMessages.push(data);
+            }
+            return;
+          }
+          sendToHost(data);
+        };
         if (window.parent) {
           window.parent.postMessage = forward;
         }
-        window.postToHost = forward;
+        window.postToHost = sendToHost;
       }
     })();
   </script>
@@ -2169,6 +2186,11 @@
             </div>
           </div>
 
+          <!-- ============================================================== -->
+          <!-- Layout 4: FurinaPlayer Built-In Lyric Stage (25 1-to-1 Faithful Styles) -->
+          <!-- ============================================================== -->
+          <div class="slide-content-layout layout-mode-furinaplayer" id="slide-layout-furinaplayer" hidden></div>
+
           <!-- Slideshow Annotation Canvas & Laser Pointer -->
           <canvas class="slideshow-ink-canvas" id="slideshow-ink-canvas"></canvas>
           <div class="slideshow-laser-dot" id="slideshow-laser-dot" hidden></div>
@@ -2817,6 +2839,7 @@
   <!-- Toast Notification Pill -->
   <div class="ppt-toast" id="ppt-toast" hidden></div>
 
+  <script src="furinaplayer-styles.js?v=1.0.0"></script>
   <script src="app.js?v=1.4.0"></script>
 </body>
 </html>

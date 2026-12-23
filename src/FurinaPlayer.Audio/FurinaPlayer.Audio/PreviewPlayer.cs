@@ -18,73 +18,62 @@ public sealed class PreviewPlayer : IDisposable
 		private readonly float[] _samples;
 		private readonly int _channels;
 		private readonly int _sampleRate;
-		private readonly object _sync;
 		private long _positionFrames;
+		private volatile float _volume;
 
 		public WaveFormat WaveFormat { get; }
 
-		public float Volume { get; set; } = 1.0f;
+		public float Volume
+		{
+			get => _volume;
+			set => _volume = value;
+		}
 
 		public long PositionFrames
 		{
-			get
-			{
-				lock (_sync)
-				{
-					return _positionFrames;
-				}
-			}
-			set
-			{
-				lock (_sync)
-				{
-					_positionFrames = value;
-				}
-			}
+			get => Interlocked.Read(ref _positionFrames);
+			set => Interlocked.Exchange(ref _positionFrames, value);
 		}
 
-		public FloatSampleProvider(float[] samples, int channels, int sampleRate, float volume, object sync)
+		public FloatSampleProvider(float[] samples, int channels, int sampleRate, float volume)
 		{
 			_samples = samples ?? Array.Empty<float>();
 			_channels = ((channels <= 0) ? 1 : channels);
 			_sampleRate = ((sampleRate > 0) ? sampleRate : 44100);
-			Volume = volume;
-			_sync = sync;
+			_volume = volume;
 			WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(_sampleRate, _channels);
 		}
 
 		public int Read(float[] buffer, int offset, int count)
 		{
-			lock (_sync)
+			long pos = Interlocked.Read(ref _positionFrames);
+			long totalFrames = _samples.Length / _channels;
+			if (pos >= totalFrames)
 			{
-				long totalFrames = _samples.Length / _channels;
-				if (_positionFrames >= totalFrames)
-				{
-					return 0;
-				}
-				long framesToRead = Math.Min(count / _channels, totalFrames - _positionFrames);
-				int samplesToCopy = (int)(framesToRead * _channels);
-				int srcIdx = (int)(_positionFrames * _channels);
-
-				float vol = Volume;
-				for (int i = 0; i < samplesToCopy; i++)
-				{
-					float sample = _samples[srcIdx + i] * vol;
-					// Transparent soft limiter to avoid harsh digital clipping / wrapping
-					if (sample > 1.0f)
-					{
-						sample = 1.0f + (sample - 1.0f) * 0.1f;
-					}
-					else if (sample < -1.0f)
-					{
-						sample = -1.0f + (sample + 1.0f) * 0.1f;
-					}
-					buffer[offset + i] = Math.Clamp(sample, -1.05f, 1.05f);
-				}
-
-				_positionFrames += framesToRead;
-				return samplesToCopy;
+				return 0;
 			}
+			long framesToRead = Math.Min(count / _channels, totalFrames - pos);
+			int samplesToCopy = (int)(framesToRead * _channels);
+			int srcIdx = (int)(pos * _channels);
+
+			float vol = _volume;
+			for (int i = 0; i < samplesToCopy; i++)
+			{
+				float sample = _samples[srcIdx + i] * vol;
+				// Transparent soft limiter to avoid harsh digital clipping / wrapping
+				if (sample > 1.0f)
+				{
+					sample = 1.0f + (sample - 1.0f) * 0.1f;
+				}
+				else if (sample < -1.0f)
+				{
+					sample = -1.0f + (sample + 1.0f) * 0.1f;
+				}
+				buffer[offset + i] = Math.Clamp(sample, -1.05f, 1.05f);
+			}
+
+			Interlocked.CompareExchange(ref _positionFrames, pos + framesToRead, pos);
+			return samplesToCopy;
 		}
 	}
 
@@ -263,30 +252,34 @@ public sealed class PreviewPlayer : IDisposable
 
 	public void Unload()
 	{
+		IWavePlayer? oldOutput;
 		lock (_lock)
 		{
-			StopLocked();
+			oldOutput = StopLocked();
 			_resumePosition = TimeSpan.Zero;
 			_restartScheduled = false;
 			_samples = Array.Empty<float>();
 			_source = null;
 			_settingsDirty = false;
 		}
+		DisposeOutput(oldOutput);
 	}
 
 	public void Load(float[] samples, int sampleRate, int channels)
 	{
+		IWavePlayer? oldOutput;
 		lock (_lock)
 		{
-			StopLocked();
+			oldOutput = StopLocked();
 			_resumePosition = TimeSpan.Zero;
 			_restartScheduled = false;
 			_samples = samples ?? Array.Empty<float>();
 			_channels = ((channels <= 0) ? 1 : channels);
 			_sampleRate = ((sampleRate > 0) ? sampleRate : 44100);
 			_settingsDirty = HasActiveEffectsLocked();
-			_source = new FloatSampleProvider(_samples, _channels, _sampleRate, _volume, _lock);
+			_source = new FloatSampleProvider(_samples, _channels, _sampleRate, _volume);
 		}
+		DisposeOutput(oldOutput);
 	}
 
 	private bool HasActiveParametricEqLocked()
@@ -452,6 +445,7 @@ public sealed class PreviewPlayer : IDisposable
 	public void Play()
 	{
 		bool needRender = false;
+		IWavePlayer? oldOutput = null;
 		lock (_lock)
 		{
 			if (_source == null || _playing || (_renderCts != null && _rendering))
@@ -473,9 +467,10 @@ public sealed class PreviewPlayer : IDisposable
 			else
 			{
 				_settingsDirty = false;
-				StartOutputLocked(_samples);
+				oldOutput = StartOutputLocked(_samples);
 			}
 		}
+		DisposeOutput(oldOutput);
 		if (needRender)
 		{
 			StartRenderAsync();
@@ -507,11 +502,13 @@ public sealed class PreviewPlayer : IDisposable
 
 	public void Stop()
 	{
+		IWavePlayer? oldOutput;
 		lock (_lock)
 		{
 			CancelRenderLocked();
-			StopLocked();
+			oldOutput = StopLocked();
 		}
+		DisposeOutput(oldOutput);
 		PlaybackStopped?.Invoke();
 	}
 
@@ -551,6 +548,8 @@ public sealed class PreviewPlayer : IDisposable
 	private void RestartDue()
 	{
 		bool needRender = false;
+		IWavePlayer? oldOutput1 = null;
+		IWavePlayer? oldOutput2 = null;
 		lock (_lock)
 		{
 			if (!_restartScheduled)
@@ -567,7 +566,7 @@ public sealed class PreviewPlayer : IDisposable
 				_resumePosition = TimeSpan.FromSeconds((double)_source.PositionFrames / (double)_sampleRate);
 			}
 			CancelRenderLocked();
-			StopLocked(resetPosition: false);
+			oldOutput1 = StopLocked(resetPosition: false);
 			if (HasActiveEffectsLocked())
 			{
 				needRender = true;
@@ -575,9 +574,11 @@ public sealed class PreviewPlayer : IDisposable
 			else
 			{
 				_settingsDirty = false;
-				StartOutputLocked(_samples);
+				oldOutput2 = StartOutputLocked(_samples);
 			}
 		}
+		DisposeOutput(oldOutput1);
+		DisposeOutput(oldOutput2);
 		if (needRender)
 		{
 			StartRenderAsync();
@@ -587,6 +588,7 @@ public sealed class PreviewPlayer : IDisposable
 	private async void StartRenderAsync()
 	{
 		CancellationTokenSource cts;
+		CancellationToken renderToken;
 		float[] source;
 		int sr;
 		int ch;
@@ -600,9 +602,9 @@ public sealed class PreviewPlayer : IDisposable
 			{
 				return;
 			}
-			_renderCts?.Cancel();
-			_renderCts?.Dispose();
+			CancelRenderLocked();
 			cts = new CancellationTokenSource();
+			renderToken = cts.Token;
 			_renderCts = cts;
 			_rendering = true;
 			source = _samples;
@@ -615,6 +617,7 @@ public sealed class PreviewPlayer : IDisposable
 		}
 		RenderingChanged?.Invoke(obj: true);
 		RenderProgress?.Invoke(new RenderProgress(0.0, TimeSpan.Zero));
+		IWavePlayer? oldOutput = null;
 		try
 		{
 			Progress<RenderProgress> progress = new Progress<RenderProgress>((RenderProgress p) =>
@@ -623,11 +626,11 @@ public sealed class PreviewPlayer : IDisposable
 			});
 			RenderResult renderResult = await Task.Run(() =>
 				parametricBands != null || Math.Abs(parametricPreampDb) > 0.05
-					? OfflineEffectRenderer.RenderSamplesWithParametricEqAsync(source, sr, ch, settings, parametricBands, parametricPreampDb, progress, cts.Token)
-					: OfflineEffectRenderer.RenderSamplesAsync(source, sr, ch, settings, progress, cts.Token));
+					? OfflineEffectRenderer.RenderSamplesWithParametricEqAsync(source, sr, ch, settings, parametricBands, parametricPreampDb, progress, renderToken)
+					: OfflineEffectRenderer.RenderSamplesAsync(source, sr, ch, settings, progress, renderToken));
 			lock (_lock)
 			{
-				if (cts.IsCancellationRequested)
+				if (renderToken.IsCancellationRequested || !ReferenceEquals(_renderCts, cts))
 				{
 					return;
 				}
@@ -637,7 +640,7 @@ public sealed class PreviewPlayer : IDisposable
 				_lastRenderedVst3StateVersion = startVst3Ver;
 				if (!_playing)
 				{
-					StartOutputLocked(renderResult.Samples);
+					oldOutput = StartOutputLocked(renderResult.Samples);
 				}
 			}
 		}
@@ -663,28 +666,24 @@ public sealed class PreviewPlayer : IDisposable
 				}
 				if (!_playing)
 				{
-					StartOutputLocked(_samples);
+					oldOutput = StartOutputLocked(_samples);
 				}
 			}
 		}
 		finally
 		{
+			DisposeOutput(oldOutput);
+			try { cts.Dispose(); } catch { }
 			RenderingChanged?.Invoke(obj: false);
 		}
 	}
 
-	private void StartOutputLocked(float[] samples)
+	private IWavePlayer? StartOutputLocked(float[] samples)
 	{
-		// Clean up previous output session
-		if (_output != null)
-		{
-			_output.PlaybackStopped -= OnPlaybackStopped;
-			try { _output.Stop(); } catch { }
-			try { _output.Dispose(); } catch { }
-			_output = null;
-		}
+		// Detach previous output session; caller disposes it outside _lock
+		IWavePlayer? oldOutput = DetachOutputLocked();
 
-		_source = new FloatSampleProvider(samples, _channels, _sampleRate, _volume, _lock);
+		_source = new FloatSampleProvider(samples, _channels, _sampleRate, _volume);
 		LiveNeoverb.Prepare(_sampleRate);
 		LiveRadius.Prepare(_sampleRate, _channels);
 		ISampleProvider outputProvider = new LiveEffectsSampleProvider(_source, LiveNeoverb, LiveRadius);
@@ -702,52 +701,83 @@ public sealed class PreviewPlayer : IDisposable
 		_paused = false;
 
 		// Use modern low-latency WASAPI with IEEE float 32-bit output; fallback safely to clamped WaveOutEvent
+		WasapiOut? wasapi = null;
 		try
 		{
-			var wasapi = new WasapiOut(NAudio.CoreAudioApi.AudioClientShareMode.Shared, 100);
+			wasapi = new WasapiOut(NAudio.CoreAudioApi.AudioClientShareMode.Shared, 100);
 			wasapi.PlaybackStopped += OnPlaybackStopped;
 			wasapi.Init(outputProvider.ToWaveProvider());
 			_output = wasapi;
+			wasapi = null;
 		}
 		catch
 		{
+			if (wasapi != null)
+			{
+				wasapi.PlaybackStopped -= OnPlaybackStopped;
+				try { wasapi.Dispose(); } catch { }
+			}
 			var waveOut = new WaveOutEvent
 			{
 				DesiredLatency = 150
 			};
 			waveOut.PlaybackStopped += OnPlaybackStopped;
-			waveOut.Init(new SafeClampedWaveProvider16(outputProvider));
-			_output = waveOut;
+			try
+			{
+				waveOut.Init(new SafeClampedWaveProvider16(outputProvider));
+				_output = waveOut;
+			}
+			catch
+			{
+				waveOut.PlaybackStopped -= OnPlaybackStopped;
+				try { waveOut.Dispose(); } catch { }
+				throw;
+			}
 		}
 
 		_output.Play();
 		_playing = true;
+		return oldOutput;
 	}
 
 	private void CancelRenderLocked()
 	{
-		try
-		{
-			_renderCts?.Cancel();
-		}
-		catch
-		{
-		}
+		CancellationTokenSource? cts = _renderCts;
 		_renderCts = null;
 		_rendering = false;
+		if (cts != null)
+		{
+			try { cts.Cancel(); } catch { }
+			try { cts.Dispose(); } catch { }
+		}
 	}
 
-	private void StopLocked(bool resetPosition = true)
+	private IWavePlayer? DetachOutputLocked()
+	{
+		IWavePlayer? oldOutput = _output;
+		if (oldOutput != null)
+		{
+			oldOutput.PlaybackStopped -= OnPlaybackStopped;
+			_output = null;
+		}
+		return oldOutput;
+	}
+
+	private static void DisposeOutput(IWavePlayer? output)
+	{
+		if (output == null)
+		{
+			return;
+		}
+		try { output.Stop(); } catch { }
+		try { output.Dispose(); } catch { }
+	}
+
+	private IWavePlayer? StopLocked(bool resetPosition = true)
 	{
 		_playing = false;
 		_paused = false;
-		if (_output != null)
-		{
-			_output.PlaybackStopped -= OnPlaybackStopped;
-			try { _output.Stop(); } catch { }
-			try { _output.Dispose(); } catch { }
-			_output = null;
-		}
+		IWavePlayer? oldOutput = DetachOutputLocked();
 		if (resetPosition)
 		{
 			_resumePosition = TimeSpan.Zero;
@@ -756,6 +786,7 @@ public sealed class PreviewPlayer : IDisposable
 				_source.PositionFrames = 0L;
 			}
 		}
+		return oldOutput;
 	}
 
 	private void OnPlaybackStopped(object? sender, StoppedEventArgs e)
@@ -779,12 +810,16 @@ public sealed class PreviewPlayer : IDisposable
 
 	public void Dispose()
 	{
+		IWavePlayer? oldOutput;
+		Timer? oldTimer;
 		lock (_lock)
 		{
 			CancelRenderLocked();
-			StopLocked();
-			_restartTimer?.Dispose();
+			oldOutput = StopLocked();
+			oldTimer = _restartTimer;
 			_restartTimer = null;
 		}
+		DisposeOutput(oldOutput);
+		oldTimer?.Dispose();
 	}
 }

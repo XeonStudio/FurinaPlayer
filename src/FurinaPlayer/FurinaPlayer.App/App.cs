@@ -210,6 +210,7 @@ public class App : Application, IXamlMetadataProvider
 				_nowPlayingVm?.RefreshCurrentCoverAsync();
 			};
 			_settingsVm.DefaultsRestored += ResetAllSettings;
+		_settingsVm.SettingsImported += ApplyImportedSettings;
 			_settingsVm.OutputSettingsChanged += (mode, devId, asio, buf) => _audioEngine?.ConfigureOutput(mode, devId, asio, buf);
 			HomeViewModel = homeViewModel;
 			_audioEngine.TrackChanged += (Track? _) =>
@@ -258,7 +259,10 @@ public class App : Application, IXamlMetadataProvider
 			_audioEngine?.SetEqGains(appSettings.EqGains);
 			_audioEngine?.SetReverb(enabled: false, appSettings.ReverbMix, "大厅");
 			_audioEngine?.SetTimbre(new TimbreSettings());
-			_audioEngine.Volume = appSettings.Volume;
+			if (_audioEngine != null)
+			{
+				_audioEngine.Volume = appSettings.Volume;
+			}
 			_window?.ApplyFurinaPlayerAppearanceSettings();
 			_dspVm?.ReloadDefaults();
 			_nowPlayingVm?.ApplyDefaults();
@@ -269,6 +273,54 @@ public class App : Application, IXamlMetadataProvider
 		catch (Exception ex)
 		{
 			Log("restore defaults error: " + ex.Message);
+		}
+	}
+
+	private void ApplyImportedSettings()
+	{
+		try
+		{
+			if (_settingsService == null) return;
+			AppSettings s = _settingsService.Load();
+			_settings = s;
+			if (_audioEngine != null)
+			{
+				string? wasapiDev = s.OutputMode == OutputMode.Asio ? null : s.OutputDeviceId;
+				string? asioDev = s.OutputMode == OutputMode.Asio ? s.OutputDeviceId : null;
+				_audioEngine.ConfigureOutput(s.OutputMode, wasapiDev, asioDev, s.BufferMilliseconds);
+				_audioEngine.Mode = s.PlaybackMode;
+				_audioEngine.AutoFallbackExclusiveToShared = s.AutoFallbackExclusiveToShared;
+				_audioEngine.SetEqGains(s.EqGains ?? new double[10]);
+				_audioEngine.SetSpatialAudio(
+					s.ReverbEnabled,
+					s.ReverbMix,
+					string.IsNullOrEmpty(s.ReverbPreset) ? "大厅" : s.ReverbPreset,
+					s.SpatialWidth,
+					s.SpatialModulation,
+					s.SpatialPredelayMs);
+				_audioEngine.SetTimbre(new TimbreSettings
+				{
+					Bass = s.TimbreBass,
+					Midrange = s.TimbreMidrange,
+					Treble = s.TimbreTreble,
+					Thickness = s.TimbreThickness,
+					Clarity = s.TimbreClarity,
+					Soundstage = s.TimbreSoundstage
+				});
+				_audioEngine.SetSoundEffect(s.FurinaSoundEffectPreset, s.FurinaSoundEffectIntensity);
+				_audioEngine.Volume = s.Volume;
+			}
+			_dspVm?.ReloadFromSettings();
+			_nowPlayingVm?.ReloadFromSettings();
+			_editorVm?.ReloadFromSettings();
+			_window?.ApplyFurinaPlayerAppearanceSettings();
+			_window?.ApplyUiScale(s.UiScale);
+			ApplyWallpaperAsync(s);
+			Log("imported settings applied");
+		}
+		catch (Exception ex)
+		{
+			Log("apply imported settings error: " + ex.Message);
 		}
 	}
 

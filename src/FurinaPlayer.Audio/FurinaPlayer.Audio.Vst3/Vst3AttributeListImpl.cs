@@ -7,15 +7,53 @@ namespace FurinaPlayer.Audio.Vst3;
 
 [ComVisible(true)]
 [ClassInterface(ClassInterfaceType.None)]
-internal sealed class Vst3AttributeListImpl : IAttributeListCom
+internal sealed class Vst3AttributeListImpl : IAttributeListCom, IDisposable
 {
 	private readonly Dictionary<string, object> _data = new Dictionary<string, object>(StringComparer.Ordinal);
+	private readonly Dictionary<string, GCHandle> _pinnedHandles = new Dictionary<string, GCHandle>(StringComparer.Ordinal);
 
-	public int SetInt(nint id, long value)
+	~Vst3AttributeListImpl()
+	{
+		DisposeInternal();
+	}
+
+	public void Dispose()
+	{
+		DisposeInternal();
+		GC.SuppressFinalize(this);
+	}
+
+	private void DisposeInternal()
 	{
 		lock (_data)
 		{
-			_data[ReadId(id)] = value;
+			foreach (GCHandle handle in _pinnedHandles.Values)
+			{
+				if (handle.IsAllocated)
+				{
+					try { handle.Free(); } catch { }
+				}
+			}
+			_pinnedHandles.Clear();
+			_data.Clear();
+		}
+	}
+
+	private void FreePinnedHandleLocked(string key)
+	{
+		if (_pinnedHandles.Remove(key, out GCHandle handle) && handle.IsAllocated)
+		{
+			try { handle.Free(); } catch { }
+		}
+	}
+
+	public int SetInt(nint id, long value)
+	{
+		string key = ReadId(id);
+		lock (_data)
+		{
+			FreePinnedHandleLocked(key);
+			_data[key] = value;
 		}
 		return 0;
 	}
@@ -36,9 +74,11 @@ internal sealed class Vst3AttributeListImpl : IAttributeListCom
 
 	public int SetFloat(nint id, double value)
 	{
+		string key = ReadId(id);
 		lock (_data)
 		{
-			_data[ReadId(id)] = value;
+			FreePinnedHandleLocked(key);
+			_data[key] = value;
 		}
 		return 0;
 	}
@@ -71,9 +111,11 @@ internal sealed class Vst3AttributeListImpl : IAttributeListCom
 				}
 				list.Add(c);
 			}
+			string key = ReadId(id);
 			lock (_data)
 			{
-				_data[ReadId(id)] = new string(list.ToArray());
+				FreePinnedHandleLocked(key);
+				_data[key] = new string(list.ToArray());
 			}
 		}
 		catch
@@ -117,9 +159,11 @@ internal sealed class Vst3AttributeListImpl : IAttributeListCom
 		{
 			byte[] array = new byte[sizeInBytes];
 			Marshal.Copy(data, array, 0, (int)sizeInBytes);
+			string key = ReadId(id);
 			lock (_data)
 			{
-				_data[ReadId(id)] = array;
+				FreePinnedHandleLocked(key);
+				_data[key] = array;
 			}
 			return 0;
 		}
@@ -133,11 +177,21 @@ internal sealed class Vst3AttributeListImpl : IAttributeListCom
 	{
 		data = IntPtr.Zero;
 		sizeInBytes = 0u;
+		string key = ReadId(id);
 		lock (_data)
 		{
-			if (_data.TryGetValue(ReadId(id), out object value) && value is byte[] array)
+			if (_data.TryGetValue(key, out object value) && value is byte[] array)
 			{
-				data = GCHandle.Alloc(array, GCHandleType.Pinned).AddrOfPinnedObject();
+				if (_pinnedHandles.TryGetValue(key, out GCHandle existing) && existing.IsAllocated)
+				{
+					data = existing.AddrOfPinnedObject();
+				}
+				else
+				{
+					GCHandle handle = GCHandle.Alloc(array, GCHandleType.Pinned);
+					_pinnedHandles[key] = handle;
+					data = handle.AddrOfPinnedObject();
+				}
 				sizeInBytes = (uint)array.Length;
 			}
 		}

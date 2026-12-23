@@ -22,7 +22,7 @@
             window.chrome.webview.postMessage(data);
           }
         };
-        if (window.parent && window.parent !== window) {
+        if (window.parent) {
           window.parent.postMessage = forward;
         }
         window.postToHost = forward;

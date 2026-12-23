@@ -27,9 +27,23 @@ public sealed class LibVLCDecoder : IDisposable
 		}
 	}
 
-	public TimeSpan Position => TimeSpan.FromMilliseconds(_player?.Time ?? 0);
+	public TimeSpan Position
+	{
+		get
+		{
+			long ms = _player?.Time ?? 0;
+			return ms > 0 ? TimeSpan.FromMilliseconds(ms) : TimeSpan.Zero;
+		}
+	}
 
-	public TimeSpan Duration => TimeSpan.FromMilliseconds(_player?.Length ?? 0);
+	public TimeSpan Duration
+	{
+		get
+		{
+			long ms = _player?.Length ?? 0;
+			return ms > 0 ? TimeSpan.FromMilliseconds(ms) : TimeSpan.Zero;
+		}
+	}
 
 	public int Volume
 	{
@@ -284,7 +298,7 @@ public sealed class LibVLCDecoder : IDisposable
 		}
 		try
 		{
-			LibVLCSharp.Shared.Equalizer equalizer = new LibVLCSharp.Shared.Equalizer();
+			using var equalizer = new LibVLCSharp.Shared.Equalizer();
 			equalizer.SetPreamp(0f);
 			uint bandCount = equalizer.BandCount;
 			for (uint num = 0u; num < bandCount; num++)

@@ -800,17 +800,7 @@ public sealed class AudioEngine : IDisposable
 
 	public void SetFurinaPlayerEqBand(int index, FurinaPlayerFilterType type, double freqHz, double gainDb, double q, bool enabled)
 	{
-		var eq = DspChain?.Eq;
-		if (eq != null && index >= 0 && index < eq.UserBands.Count)
-		{
-			var band = eq.UserBands[index];
-			band.FilterType = type;
-			band.FrequencyHz = freqHz;
-			band.GainDb = gainDb;
-			band.Q = q;
-			band.Enabled = enabled;
-			band.UpdateCoefficients(48000.0);
-		}
+		DspChain?.Eq?.UpdateUserBand(index, type, freqHz, gainDb, q, enabled);
 	}
 
 	public void SetFurinaPlayerEqPreamp(double preampDb)

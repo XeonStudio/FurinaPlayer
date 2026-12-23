@@ -116,7 +116,7 @@ public sealed class Equalizer
 
 	public static readonly double[] BandFrequencies = new double[10] { 31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0 };
 
-	private readonly BiQuadPeaking[] _filters;
+	private BiQuadPeaking[][] _channelFilters;
 
 	private double[] _gains = new double[10];
 
@@ -134,24 +134,70 @@ public sealed class Equalizer
 		{
 			for (int i = 0; i < 10; i++)
 			{
-				_gains[i] = Math.Clamp(value[i], -12.0, 12.0);
-				_filters[i].GainDb = _gains[i];
+				double clamped = Math.Clamp(value[i], -12.0, 12.0);
+				_gains[i] = clamped;
+				for (int ch = 0; ch < _channelFilters.Length; ch++)
+				{
+					_channelFilters[ch][i].GainDb = clamped;
+				}
 			}
 		}
 	}
 
 	public bool IsActive => _gains.Any((double g) => Math.Abs(g) > 0.05);
 
-	public bool IsSmoothing => _filters.Any((BiQuadPeaking f) => f.IsSmoothing);
+	public bool IsSmoothing
+	{
+		get
+		{
+			for (int ch = 0; ch < _channelFilters.Length; ch++)
+			{
+				BiQuadPeaking[] filters = _channelFilters[ch];
+				for (int i = 0; i < filters.Length; i++)
+				{
+					if (filters[i].IsSmoothing)
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+	}
 
 	public Equalizer(int sampleRate = 44100)
 	{
 		SampleRate = sampleRate;
-		_filters = new BiQuadPeaking[10];
+		_channelFilters = new BiQuadPeaking[2][];
+		for (int ch = 0; ch < _channelFilters.Length; ch++)
+		{
+			_channelFilters[ch] = CreateBandFilters();
+		}
+	}
+
+	private BiQuadPeaking[] CreateBandFilters()
+	{
+		BiQuadPeaking[] filters = new BiQuadPeaking[10];
 		for (int i = 0; i < 10; i++)
 		{
-			_filters[i] = new BiQuadPeaking(sampleRate, BandFrequencies[i], 1.0, 0.0);
+			filters[i] = new BiQuadPeaking(SampleRate, BandFrequencies[i], 1.0, _gains[i]);
 		}
+		return filters;
+	}
+
+	private void EnsureChannels(int channels)
+	{
+		if (channels <= _channelFilters.Length)
+		{
+			return;
+		}
+		BiQuadPeaking[][] expanded = new BiQuadPeaking[channels][];
+		Array.Copy(_channelFilters, expanded, _channelFilters.Length);
+		for (int ch = _channelFilters.Length; ch < channels; ch++)
+		{
+			expanded[ch] = CreateBandFilters();
+		}
+		_channelFilters = expanded;
 	}
 
 	public void Process(float[] samples)
@@ -160,10 +206,14 @@ public sealed class Equalizer
 		{
 			return;
 		}
+		ProcessWithFilters(samples, _channelFilters[0]);
+	}
+
+	private static void ProcessWithFilters(float[] samples, BiQuadPeaking[] filters)
+	{
 		for (int i = 0; i < samples.Length; i++)
 		{
 			double num = samples[i];
-			BiQuadPeaking[] filters = _filters;
 			for (int j = 0; j < filters.Length; j++)
 			{
 				num = filters[j].Process(num);
@@ -178,6 +228,7 @@ public sealed class Equalizer
 		{
 			return;
 		}
+		EnsureChannels(channels);
 		for (int i = 0; i < channels; i++)
 		{
 			int num = (samples.Length + i) / channels;
@@ -194,7 +245,7 @@ public sealed class Equalizer
 				num2 += channels;
 				num3++;
 			}
-			Process(monoScratch);
+			ProcessWithFilters(monoScratch, _channelFilters[i]);
 			int num4 = i;
 			int num5 = 0;
 			while (num4 < samples.Length)
@@ -208,10 +259,13 @@ public sealed class Equalizer
 
 	public void Reset()
 	{
-		BiQuadPeaking[] filters = _filters;
-		for (int i = 0; i < filters.Length; i++)
+		for (int ch = 0; ch < _channelFilters.Length; ch++)
 		{
-			filters[i].Reset();
+			BiQuadPeaking[] filters = _channelFilters[ch];
+			for (int i = 0; i < filters.Length; i++)
+			{
+				filters[i].Reset();
+			}
 		}
 	}
 }

@@ -974,7 +974,8 @@ public sealed class FurinaPetWindow : IDisposable
 		if (by < 4f * bs) return bottomY;
 
 		byte layerAlpha = (byte)Math.Clamp((int)Math.Round(alpha * 255f), 0, 255);
-		canvas.SaveLayer(new SKPaint { Color = new SKColor(255, 255, 255, layerAlpha) });
+		using var layerPaint = new SKPaint { Color = new SKColor(255, 255, 255, layerAlpha) };
+		canvas.SaveLayer(layerPaint);
 
 		var rect = new SKRect(bx, by, bx + bw, by + bh);
 		using var bgPaint = new SKPaint
@@ -990,14 +991,17 @@ public sealed class FurinaPetWindow : IDisposable
 			Style = SKPaintStyle.Stroke,
 			StrokeWidth = (highlight ? theme.BorderWidth * 1.25f : theme.BorderWidth) * bs
 		};
-		if (_lyricGradientEnabled)
-		{
-			textPaint.Shader = SKShader.CreateLinearGradient(
+		using SKShader? gradShader = _lyricGradientEnabled
+			? SKShader.CreateLinearGradient(
 				new SKPoint(rect.Left, rect.Top),
 				new SKPoint(rect.Right, rect.Bottom),
 				new[] { baseTextColor, _lyricGradientEndColor },
 				null,
-				SKShaderTileMode.Clamp);
+				SKShaderTileMode.Clamp)
+			: null;
+		if (gradShader != null)
+		{
+			textPaint.Shader = gradShader;
 		}
 		float radius = theme.CornerRadius * bs;
 		canvas.DrawRoundRect(rect, radius, radius, bgPaint);
@@ -1635,6 +1639,8 @@ public sealed class FurinaPetWindow : IDisposable
 		}
 
 		ReleaseSurface();
+		_customLyricTypeface?.Dispose();
+		_customLyricTypeface = null;
 		_bubbleTl?.Dispose();
 		_bubbleTr?.Dispose();
 		_bubbleBl?.Dispose();

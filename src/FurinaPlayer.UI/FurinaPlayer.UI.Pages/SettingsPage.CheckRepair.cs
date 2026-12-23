@@ -921,6 +921,10 @@ public sealed partial class SettingsPage
 		{
 			SetGlobalProgress(0, Loc.T("兼容性扫描已取消。"));
 		}
+		catch (Exception ex)
+		{
+			SetGlobalProgress(0, Loc.F("兼容性扫描失败：{0}", ex.Message));
+		}
 		finally
 		{
 			if (_runCompatBtn != null) _runCompatBtn.IsEnabled = true;
@@ -1131,42 +1135,75 @@ public sealed partial class SettingsPage
 
 	private async void OnRetryPlayCurrentTrackClick(object sender, RoutedEventArgs e)
 	{
-		SetGlobalProgress(45, Loc.T("正在检查当前曲目句柄并尝试重新唤醒播放..."));
-		var engine = AudioEngine.Instance;
-		if (engine == null)
+		try
 		{
-			ShowWizardFeedback(Loc.T("音频引擎尚未初始化。"), false);
-			SetGlobalProgress(100, Loc.T("音频引擎尚未初始化。"));
-			return;
+			SetGlobalProgress(45, Loc.T("正在检查当前曲目句柄并尝试重新唤醒播放..."));
+			var engine = AudioEngine.Instance;
+			if (engine == null)
+			{
+				ShowWizardFeedback(Loc.T("音频引擎尚未初始化。"), false);
+				SetGlobalProgress(100, Loc.T("音频引擎尚未初始化。"));
+				return;
+			}
+
+			await engine.SoftResetAudioEngineAsync(preserveCurrentTrackAndSeek: true);
+			engine.Play();
+			await Task.Delay(180);
+			RefreshPlaybackStatusSnapshot();
+
+			bool playing = engine.State == PlaybackState.Playing;
+			string msg = playing
+				? Loc.T("已重新唤醒当前输出端点并恢复正常播放！")
+				: Loc.T("当前队列无待播曲目或设备仍被占用，请尝试切换为 WASAPI 共享模式或在曲库点选一首歌曲播放。");
+			ShowWizardFeedback(msg, playing);
+			SetGlobalProgress(100, msg);
 		}
-
-		await engine.SoftResetAudioEngineAsync(preserveCurrentTrackAndSeek: true);
-		engine.Play();
-		await Task.Delay(180);
-		RefreshPlaybackStatusSnapshot();
-
-		bool playing = engine.State == PlaybackState.Playing;
-		string msg = playing
-			? Loc.T("已重新唤醒当前输出端点并恢复正常播放！")
-			: Loc.T("当前队列无待播曲目或设备仍被占用，请尝试切换为 WASAPI 共享模式或在曲库点选一首歌曲播放。");
-		ShowWizardFeedback(msg, playing);
-		SetGlobalProgress(100, msg);
+		catch (Exception ex)
+		{
+			string msg = Loc.F("重试播放失败：{0}", ex.Message);
+			ShowWizardFeedback(msg, false);
+			SetGlobalProgress(100, msg);
+		}
 	}
 
 	private async void OnResetAllAudioConfirmedClick(object sender, RoutedEventArgs e)
 	{
-		var dialog = new ContentDialog
+		if (_isDialogOpen || XamlRoot == null) return;
+		_isDialogOpen = true;
+		ContentDialogResult result;
+		try
 		{
-			Title = Loc.T("重置所有音频设置"),
-			Content = Loc.T("将恢复输出模式为 WASAPI 共享、使用系统默认设备、缓冲 200 ms、音量 80%，并清空升频与 EQ/VST3 覆盖开关。\n\n此操作不会影响您的音乐库目录、播放列表与外观主题配置，是否继续？"),
-			PrimaryButtonText = Loc.T("确认重置"),
-			CloseButtonText = Loc.T("取消"),
-			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = XamlRoot
-		};
-		if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+			var dialog = new ContentDialog
+			{
+				Title = Loc.T("重置所有音频设置"),
+				Content = Loc.T("将恢复输出模式为 WASAPI 共享、使用系统默认设备、缓冲 200 ms、音量 80%，并清空升频与 EQ/VST3 覆盖开关。\n\n此操作不会影响您的音乐库目录、播放列表与外观主题配置，是否继续？"),
+				PrimaryButtonText = Loc.T("确认重置"),
+				CloseButtonText = Loc.T("取消"),
+				DefaultButton = ContentDialogButton.Close,
+				XamlRoot = XamlRoot
+			};
+			result = await dialog.ShowAsync();
+		}
+		catch (Exception ex)
 		{
-			await RunRepairWithLiveProgressAsync("reset_all_audio");
+			SetGlobalProgress(100, Loc.F("打开确认对话框失败：{0}", ex.Message));
+			return;
+		}
+		finally
+		{
+			_isDialogOpen = false;
+		}
+
+		if (result == ContentDialogResult.Primary)
+		{
+			try
+			{
+				await RunRepairWithLiveProgressAsync("reset_all_audio");
+			}
+			catch (Exception ex)
+			{
+				SetGlobalProgress(100, Loc.F("重置音频设置失败：{0}", ex.Message));
+			}
 		}
 	}
 

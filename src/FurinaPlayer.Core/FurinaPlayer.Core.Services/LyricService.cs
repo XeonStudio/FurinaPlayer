@@ -236,6 +236,31 @@ public class LyricService
 		return doc;
 	}
 
+	private static LyricDocument ParsePlainLyrics(string text)
+	{
+		LyricDocument lyricDocument = new LyricDocument();
+		if (string.IsNullOrWhiteSpace(text))
+		{
+			return lyricDocument;
+		}
+		string[] rows = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+		foreach (string rawRow in rows)
+		{
+			string line = rawRow.Trim();
+			if (line.Length == 0)
+			{
+				continue;
+			}
+			lyricDocument.Lines.Add(new LyricLine
+			{
+				Time = TimeSpan.Zero,
+				Text = line,
+				OriginalText = line
+			});
+		}
+		return lyricDocument;
+	}
+
 	public string? MatchLocalLyrics(string audioPath, string? title = null, string? artist = null)
 	{
 		string directoryName = Path.GetDirectoryName(audioPath);
@@ -259,25 +284,37 @@ public class LyricService
 			}
 		}
 		string b = Normalize(fileNameWithoutExtension);
-		List<string> list = Directory.EnumerateFiles(directoryName, "*.lrc", SearchOption.AllDirectories).ToList();
-		if (Directory.Exists(text2))
+		try
 		{
-			list.AddRange(Directory.EnumerateFiles(text2, "*.lrc", SearchOption.AllDirectories));
-		}
-		foreach (string item in list)
-		{
-			if (string.Equals(Normalize(Path.GetFileNameWithoutExtension(item)), b, StringComparison.OrdinalIgnoreCase))
+			EnumerationOptions enumOptions = new EnumerationOptions
 			{
-				return item;
-			}
-			if (!string.IsNullOrEmpty(title) && !string.IsNullOrEmpty(artist))
+				RecurseSubdirectories = true,
+				IgnoreInaccessible = true
+			};
+			foreach (string item in Directory.EnumerateFiles(directoryName, "*.lrc", enumOptions))
 			{
-				LyricDocument lyricDocument = ParseLrc(File.ReadAllText(item, Encoding.UTF8));
-				if (lyricDocument.Title.Length > 0 && string.Equals(Normalize(lyricDocument.Title), Normalize(title), StringComparison.OrdinalIgnoreCase) && string.Equals(Normalize(lyricDocument.Artist), Normalize(artist), StringComparison.OrdinalIgnoreCase))
+				if (string.Equals(Normalize(Path.GetFileNameWithoutExtension(item)), b, StringComparison.OrdinalIgnoreCase))
 				{
 					return item;
 				}
+				if (!string.IsNullOrEmpty(title) && !string.IsNullOrEmpty(artist))
+				{
+					try
+					{
+						LyricDocument lyricDocument = ParseLrc(File.ReadAllText(item, Encoding.UTF8));
+						if (lyricDocument.Title.Length > 0 && string.Equals(Normalize(lyricDocument.Title), Normalize(title), StringComparison.OrdinalIgnoreCase) && string.Equals(Normalize(lyricDocument.Artist), Normalize(artist), StringComparison.OrdinalIgnoreCase))
+						{
+							return item;
+						}
+					}
+					catch
+					{
+					}
+				}
 			}
+		}
+		catch
+		{
 		}
 		return null;
 	}
@@ -289,33 +326,39 @@ public class LyricService
 		{
 			string requestUri = "https://lrclib.net/api/get?artist_name=" + Uri.EscapeDataString(artist) + "&track_name=" + Uri.EscapeDataString(title);
 			using HttpResponseMessage resp = await Http.GetAsync(requestUri, ct).ConfigureAwait(continueOnCapturedContext: false);
-			if (!resp.IsSuccessStatusCode)
+			if (resp.IsSuccessStatusCode)
 			{
-				return null;
-			}
-			using JsonDocument jsonDocument = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(continueOnCapturedContext: false));
-			if (jsonDocument.RootElement.TryGetProperty("syncedLyrics", out var value))
-			{
-				string? text = value.GetString();
-				if (!string.IsNullOrWhiteSpace(text))
+				using JsonDocument jsonDocument = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(continueOnCapturedContext: false));
+				if (TryParseLrclibObject(jsonDocument.RootElement, title, artist, out LyricDocument? directDoc))
 				{
-					LyricDocument lyricDocument = ParseLrc(text);
-					lyricDocument.Source = "lrclib";
-					lyricDocument.Title = title;
-					lyricDocument.Artist = artist;
-					return lyricDocument;
+					return directDoc;
 				}
 			}
-			if (jsonDocument.RootElement.TryGetProperty("plainLyrics", out var plainProp))
+
+			string searchQuery = string.IsNullOrWhiteSpace(artist) ? title : $"{title} {artist}";
+			string searchUri = "https://lrclib.net/api/search?q=" + Uri.EscapeDataString(searchQuery);
+			using HttpResponseMessage searchResp = await Http.GetAsync(searchUri, ct).ConfigureAwait(continueOnCapturedContext: false);
+			if (searchResp.IsSuccessStatusCode)
 			{
-				string? plainText = plainProp.GetString();
-				if (!string.IsNullOrWhiteSpace(plainText))
+				using JsonDocument searchDoc = JsonDocument.Parse(await searchResp.Content.ReadAsStringAsync(ct).ConfigureAwait(continueOnCapturedContext: false));
+				if (searchDoc.RootElement.ValueKind == JsonValueKind.Array)
 				{
-					LyricDocument lyricDocument = ParseLrc(plainText);
-					lyricDocument.Source = "lrclib";
-					lyricDocument.Title = title;
-					lyricDocument.Artist = artist;
-					return lyricDocument;
+					LyricDocument? plainFallback = null;
+					foreach (JsonElement item in searchDoc.RootElement.EnumerateArray())
+					{
+						if (TryParseLrclibObject(item, title, artist, out LyricDocument? candidate) && candidate != null)
+						{
+							if (candidate.Lines.Any(l => l.Time > TimeSpan.Zero))
+							{
+								return candidate;
+							}
+							plainFallback ??= candidate;
+						}
+					}
+					if (plainFallback != null)
+					{
+						return plainFallback;
+					}
 				}
 			}
 			return null;
@@ -324,6 +367,49 @@ public class LyricService
 		{
 			return null;
 		}
+	}
+
+	private bool TryParseLrclibObject(JsonElement root, string title, string artist, out LyricDocument? doc)
+	{
+		doc = null;
+		if (root.ValueKind != JsonValueKind.Object) return false;
+		if (root.TryGetProperty("syncedLyrics", out var value) && value.ValueKind == JsonValueKind.String)
+		{
+			string? text = value.GetString();
+			if (!string.IsNullOrWhiteSpace(text))
+			{
+				LyricDocument lyricDocument = ParseLrc(text);
+				if (lyricDocument.Lines.Count > 0)
+				{
+					lyricDocument.Source = "lrclib";
+					lyricDocument.Title = title;
+					lyricDocument.Artist = artist;
+					doc = lyricDocument;
+					return true;
+				}
+			}
+		}
+		if (root.TryGetProperty("plainLyrics", out var plainProp) && plainProp.ValueKind == JsonValueKind.String)
+		{
+			string? plainText = plainProp.GetString();
+			if (!string.IsNullOrWhiteSpace(plainText))
+			{
+				LyricDocument lyricDocument = ParseLrc(plainText);
+				if (lyricDocument.Lines.Count == 0)
+				{
+					lyricDocument = ParsePlainLyrics(plainText);
+				}
+				if (lyricDocument.Lines.Count > 0)
+				{
+					lyricDocument.Source = "lrclib";
+					lyricDocument.Title = title;
+					lyricDocument.Artist = artist;
+					doc = lyricDocument;
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private static string SanitizeArtistForSearch(string? artist)
@@ -469,9 +555,16 @@ public class LyricService
 			string cleanArtist = SanitizeArtistForSearch(artist);
 			string query = string.IsNullOrEmpty(cleanArtist) ? cleanTitle : $"{cleanTitle} {cleanArtist}";
 
-			using var req = new HttpRequestMessage(HttpMethod.Get, "https://music.163.com/api/cloudsearch/pc?s=" + Uri.EscapeDataString(query) + "&type=1&limit=5");
-			req.Headers.Referrer = new Uri("https://music.163.com/");
-			req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+			using var req = new HttpRequestMessage(HttpMethod.Post, "http://music.163.com/api/v1/search/get");
+			req.Headers.Referrer = new Uri("http://music.163.com/");
+			req.Headers.TryAddWithoutValidation("User-Agent", "NeteaseMusic/8.10.20 (Android 12)");
+			req.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+			{
+				{ "s", query },
+				{ "type", "1" },
+				{ "offset", "0" },
+				{ "limit", "5" }
+			});
 
 			using HttpResponseMessage searchResp = await Http.SendAsync(req, ct).ConfigureAwait(continueOnCapturedContext: false);
 			if (!searchResp.IsSuccessStatusCode)
@@ -479,7 +572,12 @@ public class LyricService
 				return null;
 			}
 			using JsonDocument searchDoc = JsonDocument.Parse(await searchResp.Content.ReadAsStringAsync(ct).ConfigureAwait(continueOnCapturedContext: false));
-			if (!searchDoc.RootElement.TryGetProperty("result", out var value) || !value.TryGetProperty("songs", out var value2) || value2.ValueKind != JsonValueKind.Array)
+			if (searchDoc.RootElement.ValueKind != JsonValueKind.Object ||
+				(searchDoc.RootElement.TryGetProperty("code", out var codeProp) && codeProp.ValueKind == JsonValueKind.Number && codeProp.TryGetInt32(out int code) && code == -462) ||
+				!searchDoc.RootElement.TryGetProperty("result", out var value) ||
+				value.ValueKind != JsonValueKind.Object ||
+				!value.TryGetProperty("songs", out var value2) ||
+				value2.ValueKind != JsonValueKind.Array)
 			{
 				return null;
 			}
@@ -648,6 +746,10 @@ public class LyricService
 		if (!string.IsNullOrWhiteSpace(embText))
 		{
 			embeddedDoc = ParseLrc(embText);
+			if (embeddedDoc.Lines.Count == 0)
+			{
+				embeddedDoc = ParsePlainLyrics(embText);
+			}
 			embeddedDoc.Source = "embedded";
 		}
 

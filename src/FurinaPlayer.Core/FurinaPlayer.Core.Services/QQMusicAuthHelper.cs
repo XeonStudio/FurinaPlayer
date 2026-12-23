@@ -105,7 +105,7 @@ public static class QQMusicAuthHelper
 			if (!cookies.TryGetValue(key, out string? raw) || string.IsNullOrWhiteSpace(raw))
 				continue;
 
-			Match m = Regex.Match(raw.Trim(), @"^[oO]?0*(\d+)$");
+			Match m = Regex.Match(raw.Trim(), @"^[oO]?0*([1-9]\d*)$");
 			if (m.Success)
 			{
 				return m.Groups[1].Value;

@@ -1,0 +1,31 @@
+/* theme-color-allow: this explicitly selected artwork preserves CatBot:3's palette. */
+:root { --color-bg:#e8e4dc; --color-primary:#0f1c4a; --color-accent:#e6b817; --color-ink:#0a0a0a; color-scheme:light; font-family:Outfit,"Noto Sans SC",system-ui,sans-serif; }
+* { box-sizing:border-box; } body { margin:0; background:var(--color-bg); color:var(--color-ink); overflow:hidden; }
+main { display:grid; place-items:center; width:100vw; height:100vh; padding:clamp(6px, 1.1vmin, 16px); }
+.aviz-stage-shell { position:relative; width:min(100%, calc((100vh - clamp(12px, 2.2vmin, 32px)) * 16 / 9)); border:1px solid color-mix(in srgb,var(--color-ink) 54%,transparent); background:radial-gradient(circle at 32% 40%,color-mix(in srgb,var(--color-accent) 8%,transparent),transparent 36%),var(--color-bg); }
+:root[data-fullscreen="true"] main { padding:0; }
+:root[data-fullscreen="true"] .aviz-stage-shell { width:min(100vw, calc(100vh * 16 / 9)); border:0; }
+.aviz-stage { display:block; width:100%; height:auto; aspect-ratio:16/9; background:var(--color-bg); outline:none; touch-action:none; }
+.aviz-stage--orbit { position:absolute; inset:0; height:100%; background:transparent; pointer-events:none; }
+nav { position:fixed; right:18px; top:12px; display:flex; gap:5px; opacity:0; transition:opacity .15s; }
+body:hover nav,nav:focus-within { opacity:1; }
+button,select,textarea,input { font:inherit; } button { cursor:pointer; color:var(--color-primary); border:1px solid transparent; background:transparent; padding:7px 11px; }
+button:hover,button:focus-visible { background:color-mix(in srgb,var(--color-primary) 10%,transparent); outline:1px solid var(--color-primary); }
+dialog { width:min(540px,calc(100vw - 28px)); max-height:calc(100vh - 30px); overflow:auto; border:1px solid var(--color-primary); background:var(--color-bg); color:var(--color-ink); padding:22px; }
+dialog::backdrop { background:color-mix(in srgb,var(--color-ink) 30%,transparent); }
+header,footer { display:flex; justify-content:space-between; align-items:center; gap:10px; } header { margin-bottom:20px; }
+label { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:12px 0; font-size:14px; }
+select,textarea { background:transparent; color:inherit; border:1px solid color-mix(in srgb,var(--color-ink) 30%,transparent); padding:7px; }
+select option { background:var(--color-bg); color:var(--color-ink); }
+.palette { display:flex; gap:14px; justify-content:space-between; } .palette label { display:grid; gap:6px; }
+input[type=color] { width:48px; height:28px; padding:0; border:0; background:none; cursor:pointer; }
+input[type=range] { accent-color:var(--color-primary); } .check { justify-content:flex-start; }
+label:has(textarea) { display:grid; } textarea { width:100%; resize:vertical; font-family:Outfit,"Noto Sans SC",system-ui,sans-serif; font-size:12px; }
+.canvas-transport-hit { position:absolute; z-index:2; margin:0; padding:0; border:0; border-radius:50%; background:transparent; touch-action:manipulation; }
+.canvas-transport-hit:hover { background:transparent; outline:none; }
+.canvas-transport-hit:focus-visible { background:transparent; outline:2px solid var(--color-primary); outline-offset:-5px; }
+.canvas-transport-hit:disabled { cursor:default; }
+p { font-size:12px; opacity:.7; line-height:1.7; } a { color:inherit; }
+#status { position:fixed; bottom:8px; left:18px; margin:0; pointer-events:none; } #status:empty { display:none; }
+@media (hover:none) { nav { opacity:1; } }
+@media (prefers-reduced-motion:reduce) { * { transition:none!important; } }

@@ -47,27 +47,45 @@ public sealed class HearingTestService : IDisposable
 	private readonly object _lock = new();
 	private WaveOutEvent? _waveOut;
 	private PureToneProvider? _provider;
+	private bool _disposed;
 
 	public bool IsPlaying { get; private set; }
 
 	public void StartTone(double frequencyHz, double levelDbHl, HearingTestEar ear)
 	{
-		StopTone();
-		var provider = new PureToneProvider(48000)
-		{
-			FrequencyHz = Math.Clamp(frequencyHz, 125.0, 18000.0),
-			AmplitudeLinear = DbHlToSafeAmplitude(levelDbHl),
-			Ear = ear
-		};
-		var waveOut = new WaveOutEvent { DesiredLatency = 60 };
-		waveOut.Init(provider);
-		waveOut.Play();
-
 		lock (_lock)
 		{
-			_provider = provider;
-			_waveOut = waveOut;
-			IsPlaying = true;
+			StopToneLocked();
+			if (_disposed)
+			{
+				return;
+			}
+			var provider = new PureToneProvider(48000)
+			{
+				FrequencyHz = Math.Clamp(frequencyHz, 125.0, 18000.0),
+				AmplitudeLinear = DbHlToSafeAmplitude(levelDbHl),
+				Ear = ear
+			};
+			WaveOutEvent? waveOut = null;
+			try
+			{
+				waveOut = new WaveOutEvent { DesiredLatency = 60 };
+				waveOut.Init(provider);
+				waveOut.Play();
+				_provider = provider;
+				_waveOut = waveOut;
+				IsPlaying = true;
+				waveOut = null;
+			}
+			catch
+			{
+				try { waveOut?.Stop(); } catch { }
+				try { waveOut?.Dispose(); } catch { }
+				_provider = null;
+				_waveOut = null;
+				IsPlaying = false;
+				throw;
+			}
 		}
 	}
 
@@ -88,22 +106,27 @@ public sealed class HearingTestService : IDisposable
 	{
 		lock (_lock)
 		{
-			IsPlaying = false;
-			if (_provider != null)
-			{
-				_provider.RequestFadeOut();
-			}
-			try
-			{
-				_waveOut?.Stop();
-				_waveOut?.Dispose();
-			}
-			catch
-			{
-			}
-			_waveOut = null;
-			_provider = null;
+			StopToneLocked();
 		}
+	}
+
+	private void StopToneLocked()
+	{
+		IsPlaying = false;
+		if (_provider != null)
+		{
+			_provider.RequestFadeOut();
+		}
+		try
+		{
+			_waveOut?.Stop();
+			_waveOut?.Dispose();
+		}
+		catch
+		{
+		}
+		_waveOut = null;
+		_provider = null;
 	}
 
 	/// <summary>
@@ -238,7 +261,11 @@ public sealed class HearingTestService : IDisposable
 
 	public void Dispose()
 	{
-		StopTone();
+		lock (_lock)
+		{
+			_disposed = true;
+			StopToneLocked();
+		}
 	}
 
 	public sealed class PureToneProvider : ISampleProvider

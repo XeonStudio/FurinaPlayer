@@ -58,11 +58,27 @@ public class FurinaPlayerConvolutionProcessor
 	protected string _channelMode = "stereo";
 	protected string _lastError = string.Empty;
 
+	private sealed class IrSnapshot
+	{
+		public static readonly IrSnapshot Empty = new(Array.Empty<float[]>(), Array.Empty<float[]>(), 0);
+		public float[][] Taps { get; }
+		public float[][] ReversedTaps { get; }
+		public int TapCount { get; }
+
+		public IrSnapshot(float[][] taps, float[][] reversedTaps, int tapCount)
+		{
+			Taps = taps;
+			ReversedTaps = reversedTaps;
+			TapCount = tapCount;
+		}
+	}
+
 	// Impulse response taps per channel: [channel][tap]
 	protected float[][] _taps = Array.Empty<float[]>();
 	// Pre-reversed taps for forward SIMD dot-product: [channel][tap]
 	protected float[][] _reversedTaps = Array.Empty<float[]>();
 	protected int _tapCount = 0;
+	private volatile IrSnapshot _snapshot = IrSnapshot.Empty;
 	protected int _filterSampleRate = 44100;
 	protected int _filterChannels = 2;
 
@@ -76,7 +92,7 @@ public class FurinaPlayerConvolutionProcessor
 
 	public bool Enabled
 	{
-		get => _enabled && _tapCount > 0;
+		get => _enabled && _snapshot.TapCount > 0;
 		set => _enabled = value;
 	}
 
@@ -93,7 +109,7 @@ public class FurinaPlayerConvolutionProcessor
 	public float TrimGain => _trimGain;
 	public string IrName => _irName;
 	public string IrPath => _irPath;
-	public int TapCount => _tapCount;
+	public int TapCount => _snapshot.TapCount;
 	public int FilterSampleRate => _filterSampleRate;
 	public int FilterChannels => _filterChannels;
 	public double SampleRate => _sampleRate;
@@ -136,6 +152,7 @@ public class FurinaPlayerConvolutionProcessor
 
 	public void ClearImpulseResponse()
 	{
+		_snapshot = IrSnapshot.Empty;
 		_taps = Array.Empty<float[]>();
 		_reversedTaps = Array.Empty<float[]>();
 		_tapCount = 0;
@@ -174,13 +191,13 @@ public class FurinaPlayerConvolutionProcessor
 		targetSamples = Math.Clamp(targetSamples, 1, MaxTaps);
 		double ratio = safeSourceRate / safeTargetRate;
 
-		_taps = new float[channels][];
-		_reversedTaps = new float[channels][];
+		float[][] newTaps = new float[channels][];
+		float[][] newReversedTaps = new float[channels][];
 
 		for (int ch = 0; ch < channels; ch++)
 		{
-			_taps[ch] = new float[targetSamples];
-			_reversedTaps[ch] = new float[targetSamples];
+			newTaps[ch] = new float[targetSamples];
+			newReversedTaps[ch] = new float[targetSamples];
 			float[] srcCh = taps[ch];
 
 			for (int s = 0; s < targetSamples; s++)
@@ -194,12 +211,15 @@ public class FurinaPlayerConvolutionProcessor
 				float v1 = idx1 < rawSamples ? srcCh[idx1] : 0f;
 				float interp = v0 + (v1 - v0) * frac;
 				float val = float.IsFinite(interp) ? interp : 0f;
-				_taps[ch][s] = val;
-				_reversedTaps[ch][targetSamples - 1 - s] = val;
+				newTaps[ch][s] = val;
+				newReversedTaps[ch][targetSamples - 1 - s] = val;
 			}
 		}
 
+		_taps = newTaps;
+		_reversedTaps = newReversedTaps;
 		_tapCount = targetSamples;
+		_snapshot = new IrSnapshot(newTaps, newReversedTaps, targetSamples);
 		_lastError = string.Empty;
 		Reset();
 		return true;
@@ -251,7 +271,7 @@ public class FurinaPlayerConvolutionProcessor
 							int subGuid = reader.ReadInt32(); // SubFormat GUID first int: 1 = PCM, 3 = IEEE_FLOAT
 							if (subGuid == 3) formatTag = 3;
 							else if (subGuid == 1) formatTag = 1;
-							int remaining = extra - 24;
+							int remaining = extra - 12;
 							if (remaining > 0) reader.ReadBytes(remaining);
 						}
 						else
@@ -580,16 +600,18 @@ public class FurinaPlayerConvolutionProcessor
 
 	public void ProcessInterleaved(float[] buffer, int offset, int count, int channels)
 	{
-		if (!_enabled || _tapCount <= 0 || count <= 0 || channels <= 0 || _taps.Length == 0)
+		IrSnapshot snap = _snapshot;
+		if (!_enabled || snap.TapCount <= 0 || count <= 0 || channels <= 0 || snap.Taps.Length == 0)
 		{
 			_clippingRisk = false;
 			return;
 		}
 
+		float[][] history = _history;
 		int frames = count / channels;
-		int activeChannels = Math.Min(channels, _history.Length);
-		int tapsChannels = _taps.Length;
-		int tapsCount = Math.Min(_tapCount, MaxTaps);
+		int activeChannels = Math.Min(channels, history.Length);
+		int tapsChannels = snap.Taps.Length;
+		int tapsCount = Math.Min(snap.TapCount, MaxTaps);
 		float trim = _trimGain;
 		bool risk = false;
 		int vecSize = Vector<float>.Count;
@@ -603,8 +625,8 @@ public class FurinaPlayerConvolutionProcessor
 			{
 				float input = buffer[frameOffset + ch];
 				float safeInput = float.IsFinite(input) ? input : 0f;
-				_history[ch][_historyWriteIndex] = safeInput;
-				_history[ch][_historyWriteIndex + RingSize] = safeInput;
+				history[ch][_historyWriteIndex] = safeInput;
+				history[ch][_historyWriteIndex + RingSize] = safeInput;
 			}
 
 			// Past tapsCount samples are contiguous at [start .. start + tapsCount - 1]
@@ -614,8 +636,8 @@ public class FurinaPlayerConvolutionProcessor
 			for (int ch = 0; ch < activeChannels; ch++)
 			{
 				int irCh = tapsChannels > 1 ? Math.Min(ch, tapsChannels - 1) : 0;
-				float[] revTaps = _reversedTaps[irCh];
-				float[] chHistory = _history[ch];
+				float[] revTaps = snap.ReversedTaps[irCh];
+				float[] chHistory = history[ch];
 
 				Vector<float> vSum = Vector<float>.Zero;
 				int k = 0;

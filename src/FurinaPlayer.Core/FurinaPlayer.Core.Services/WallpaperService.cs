@@ -60,17 +60,36 @@ public class WallpaperService
 		return result;
 	}
 
+	private static string SanitizeDateForFileName(string? raw)
+	{
+		if (string.IsNullOrWhiteSpace(raw))
+		{
+			return DateTime.UtcNow.ToString("yyyyMMdd");
+		}
+		char[] invalid = Path.GetInvalidFileNameChars();
+		var sb = new System.Text.StringBuilder(raw.Length);
+		foreach (char c in raw)
+		{
+			if ((char.IsAsciiDigit(c) || c == '_' || c == '-') && Array.IndexOf(invalid, c) < 0)
+			{
+				sb.Append(c);
+			}
+		}
+		return sb.Length > 0 ? sb.ToString() : DateTime.UtcNow.ToString("yyyyMMdd");
+	}
+
 	public async Task<string?> DownloadBingWallpaperAsync(BingWallpaper info, CancellationToken ct = default(CancellationToken))
 	{
-		_ = 4;
+		string? tmpFile = null;
 		try
 		{
-			string text = Path.GetExtension(new Uri(info.Url).AbsolutePath);
-			if (string.IsNullOrEmpty(text))
+			string ext = Path.GetExtension(new Uri(info.Url).AbsolutePath);
+			if (string.IsNullOrEmpty(ext) || ext.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
 			{
-				text = ".jpg";
+				ext = ".jpg";
 			}
-			string file = Path.Combine(_cacheDir, "bing_" + info.Date + text);
+			string safeDate = SanitizeDateForFileName(info.Date);
+			string file = Path.Combine(_cacheDir, "bing_" + safeDate + ext);
 			if (File.Exists(file))
 			{
 				return file;
@@ -80,21 +99,35 @@ public class WallpaperService
 			{
 				return null;
 			}
-			string result;
+			Directory.CreateDirectory(_cacheDir);
+			tmpFile = file + "." + Guid.NewGuid().ToString("N") + ".tmp";
 			await using (Stream stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(continueOnCapturedContext: false))
 			{
-				string text2;
-				await using (FileStream fs = File.Create(file))
+				await using (FileStream fs = new FileStream(tmpFile, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
 				{
 					await stream.CopyToAsync(fs, ct).ConfigureAwait(continueOnCapturedContext: false);
-					text2 = file;
 				}
-				result = text2;
 			}
-			return result;
+			ct.ThrowIfCancellationRequested();
+			File.Move(tmpFile, file, overwrite: true);
+			tmpFile = null;
+			return file;
 		}
 		catch
 		{
+			if (tmpFile != null)
+			{
+				try
+				{
+					if (File.Exists(tmpFile))
+					{
+						File.Delete(tmpFile);
+					}
+				}
+				catch
+				{
+				}
+			}
 			return null;
 		}
 	}

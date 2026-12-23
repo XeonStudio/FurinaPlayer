@@ -97,7 +97,6 @@ internal sealed class Vst3ParameterChangesImpl : IParameterChangesCom
 			var e = _entries[index];
 			if (e.QueueCcw != IntPtr.Zero)
 			{
-				System.Runtime.InteropServices.Marshal.AddRef(e.QueueCcw);
 				return e.QueueCcw;
 			}
 			e.QueueCcw = Vst3Com.ToNative((IParamValueQueueCom)e.Queue);
@@ -116,7 +115,6 @@ internal sealed class Vst3ParameterChangesImpl : IParameterChangesCom
 					index = i;
 					if (_entries[i].QueueCcw != IntPtr.Zero)
 					{
-						System.Runtime.InteropServices.Marshal.AddRef(_entries[i].QueueCcw);
 						return _entries[i].QueueCcw;
 					}
 					_entries[i].QueueCcw = Vst3Com.ToNative((IParamValueQueueCom)_entries[i].Queue);
@@ -132,7 +130,6 @@ internal sealed class Vst3ParameterChangesImpl : IParameterChangesCom
 				QueueCcw = ccw
 			});
 			index = _entries.Count - 1;
-			System.Runtime.InteropServices.Marshal.AddRef(ccw);
 			return ccw;
 		}
 	}

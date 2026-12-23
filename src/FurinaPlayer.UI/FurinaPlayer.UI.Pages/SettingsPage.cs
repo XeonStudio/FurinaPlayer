@@ -34,6 +34,8 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 {
 	private bool _suppressMaterialChange;
 
+	private bool _isDialogOpen;
+
 	private bool _handlersAttached;
 
 	private SKXamlCanvas? _ambientCausticCanvas;
@@ -1093,27 +1095,26 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 	private static UIElement CreateSectionIcon(string title, double size)
 	{
-		if (title.Contains("音频", StringComparison.OrdinalIgnoreCase) || title.Contains("Audio", StringComparison.OrdinalIgnoreCase))
-		{
-			string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", "audio_output.png");
-			if (File.Exists(iconPath))
-			{
-				return new Image
-				{
-					Width = size,
-					Height = size,
-					Stretch = Stretch.Uniform,
-					VerticalAlignment = VerticalAlignment.Center,
-					Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
-					{
-						DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Logical,
-						DecodePixelWidth = Math.Max(32, (int)Math.Ceiling(size * 2)),
-						UriSource = new Uri(iconPath)
-					}
-				};
-			}
-		}
-		return FluentIconFactory.Create(GuessSectionIcon(title), size);
+		string key = "settings";
+		if (title.Contains("检查与修复", StringComparison.OrdinalIgnoreCase) || title.Contains("Check & Repair", StringComparison.OrdinalIgnoreCase) || title.Contains("Repair", StringComparison.OrdinalIgnoreCase))
+			key = "repair";
+		else if (title.Contains("备份", StringComparison.OrdinalIgnoreCase) || title.Contains("Backup", StringComparison.OrdinalIgnoreCase))
+			key = "backup";
+		else if (title.Contains("音频", StringComparison.OrdinalIgnoreCase) || title.Contains("Audio", StringComparison.OrdinalIgnoreCase))
+			key = "audio";
+		else if (title.Contains("系统", StringComparison.OrdinalIgnoreCase) || title.Contains("System", StringComparison.OrdinalIgnoreCase))
+			key = "system";
+		else if (title.Contains("外观", StringComparison.OrdinalIgnoreCase) || title.Contains("Appearance", StringComparison.OrdinalIgnoreCase))
+			key = "appearance";
+		else if (title.Contains("宠物", StringComparison.OrdinalIgnoreCase) || title.Contains("看板娘", StringComparison.OrdinalIgnoreCase) || title.Contains("Pet", StringComparison.OrdinalIgnoreCase) || title.Contains("Mascot", StringComparison.OrdinalIgnoreCase))
+			key = "pet";
+		else if (title.Contains("音乐库", StringComparison.OrdinalIgnoreCase) || title.Contains("Library", StringComparison.OrdinalIgnoreCase))
+			key = "library";
+		else if (title.Contains("歌词", StringComparison.OrdinalIgnoreCase) || title.Contains("Lyric", StringComparison.OrdinalIgnoreCase))
+			key = "lyrics";
+		else if (title.Contains("关于", StringComparison.OrdinalIgnoreCase) || title.Contains("About", StringComparison.OrdinalIgnoreCase))
+			key = "about";
+		return FluentIconFactory.CreateOutlineNavIcon(key, size);
 	}
 
 	private void EnhanceAudioOutputCard(FrameworkElement card)
@@ -1422,7 +1423,10 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			};
 			ThemeCombo.SelectionChanged += (object _, SelectionChangedEventArgs _) =>
 			{
-				ViewModel.SetTheme((ThemeMode)Math.Max(0, ThemeCombo.SelectedIndex));
+				if (!_suppressMaterialChange)
+				{
+					ViewModel.SetTheme((ThemeMode)Math.Max(0, ThemeCombo.SelectedIndex));
+				}
 			};
 			MaterialCombo.SelectionChanged += (object _, SelectionChangedEventArgs _) =>
 			{
@@ -1433,8 +1437,11 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 			};
 			WallpaperCombo.SelectionChanged += (object _, SelectionChangedEventArgs _) =>
 			{
-				ViewModel.SetWallpaperSource((WallpaperSource)Math.Max(0, WallpaperCombo.SelectedIndex));
-				WallpaperLocalPanel.Visibility = ((WallpaperCombo.SelectedIndex != 1) ? Visibility.Collapsed : Visibility.Visible);
+				if (!_suppressMaterialChange)
+				{
+					ViewModel.SetWallpaperSource((WallpaperSource)Math.Max(0, WallpaperCombo.SelectedIndex));
+					WallpaperLocalPanel.Visibility = ((WallpaperCombo.SelectedIndex != 1) ? Visibility.Collapsed : Visibility.Visible);
+				}
 			};
 			WasapiDeviceCombo.SelectionChanged += (object _, SelectionChangedEventArgs _) =>
 			{
@@ -1456,11 +1463,17 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 		UpdateAboutSection();
 		_suppressOutputUiEvents = true;
 		try { OutputModeCombo.SelectedIndex = (int)ViewModel.Settings.OutputMode; } finally { _suppressOutputUiEvents = false; }
-		ThemeCombo.SelectedIndex = (int)ViewModel.Settings.Theme;
 		_suppressMaterialChange = true;
-		MaterialCombo.SelectedIndex = IndexFromMaterial(ViewModel.Settings.BackgroundMaterial);
-		_suppressMaterialChange = false;
-		WallpaperCombo.SelectedIndex = (int)ViewModel.Settings.WallpaperSource;
+		try
+		{
+			ThemeCombo.SelectedIndex = (int)ViewModel.Settings.Theme;
+			MaterialCombo.SelectedIndex = IndexFromMaterial(ViewModel.Settings.BackgroundMaterial);
+			WallpaperCombo.SelectedIndex = (int)ViewModel.Settings.WallpaperSource;
+		}
+		finally
+		{
+			_suppressMaterialChange = false;
+		}
 		WallpaperLocalPanel.Visibility = ((ViewModel.Settings.WallpaperSource != WallpaperSource.LocalImage) ? Visibility.Collapsed : Visibility.Visible);
 		WallpaperPathText.Text = ViewModel.LocalWallpaperPath;
 		InitLyricFontUi();
@@ -1771,16 +1784,24 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 	private async void OnAddFolderClick(object sender, RoutedEventArgs e)
 	{
-		FolderPicker folderPicker = new FolderPicker
+		try
 		{
-			FileTypeFilter = { "*" }
-		};
-		nint windowHandle = WindowNative.GetWindowHandle(WindowManager.CurrentWindow);
-		InitializeWithWindow.Initialize(folderPicker, windowHandle);
-		StorageFolder storageFolder = await folderPicker.PickSingleFolderAsync();
-		if (storageFolder != null)
+			if (WindowManager.CurrentWindow == null) return;
+			FolderPicker folderPicker = new FolderPicker
+			{
+				FileTypeFilter = { "*" }
+			};
+			nint windowHandle = WindowNative.GetWindowHandle(WindowManager.CurrentWindow);
+			InitializeWithWindow.Initialize(folderPicker, windowHandle);
+			StorageFolder storageFolder = await folderPicker.PickSingleFolderAsync();
+			if (storageFolder != null)
+			{
+				ViewModel.AddMusicFolder(storageFolder.Path);
+			}
+		}
+		catch (Exception ex)
 		{
-			ViewModel.AddMusicFolder(storageFolder.Path);
+			Debug.WriteLine($"OnAddFolderClick failed: {ex.Message}");
 		}
 	}
 
@@ -1800,29 +1821,59 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 	private async void OnRestoreDefaultsClick(object sender, RoutedEventArgs e)
 	{
-		if (await new ContentDialog
+		if (_isDialogOpen || XamlRoot == null || ViewModel == null) return;
+		_isDialogOpen = true;
+		ContentDialogResult result;
+		try
 		{
-			Title = Loc.T("恢复默认设置"),
-			Content = Loc.T("将重置音量、均衡器、空间音频、音色、主题、材质、壁纸、输出设备、歌词字体、VST3 插件配置等所有自定义参数为出厂默认值（类似清洁安装）。\n此操作保留已导入的音乐与专辑，不会删除音乐库与本地文件，是否继续？"),
-			PrimaryButtonText = Loc.T("恢复"),
-			CloseButtonText = Loc.T("取消"),
-			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = XamlRoot
-		}.ShowAsync() == ContentDialogResult.Primary)
+			result = await new ContentDialog
+			{
+				Title = Loc.T("恢复默认设置"),
+				Content = Loc.T("将重置音量、均衡器、空间音频、音色、主题、材质、壁纸、输出设备、歌词字体、VST3 插件配置等所有自定义参数为出厂默认值（类似清洁安装）。\n此操作保留已导入的音乐与专辑，不会删除音乐库与本地文件，是否继续？"),
+				PrimaryButtonText = Loc.T("恢复"),
+				CloseButtonText = Loc.T("取消"),
+				DefaultButton = ContentDialogButton.Close,
+				XamlRoot = XamlRoot
+			}.ShowAsync();
+		}
+		catch (Exception ex)
 		{
-			ViewModel.RestoreDefaultsCommand.Execute(null);
-			SettingsSaved?.Invoke();
-			_suppressOutputUiEvents = true;
-		try { OutputModeCombo.SelectedIndex = (int)ViewModel.Settings.OutputMode; } finally { _suppressOutputUiEvents = false; }
-			ThemeCombo.SelectedIndex = (int)ViewModel.Settings.Theme;
-			_suppressMaterialChange = true;
-			MaterialCombo.SelectedIndex = IndexFromMaterial(ViewModel.Settings.BackgroundMaterial);
-			_suppressMaterialChange = false;
-			WallpaperCombo.SelectedIndex = (int)ViewModel.Settings.WallpaperSource;
-			WallpaperLocalPanel.Visibility = ((ViewModel.Settings.WallpaperSource != WallpaperSource.LocalImage) ? Visibility.Collapsed : Visibility.Visible);
-			WallpaperPathText.Text = ViewModel.LocalWallpaperPath;
-			RefreshDevices();
-			RefreshFurinaPlayerAppearanceWorkbenchVisuals(LiquidGlassEngine.IsElementDarkTheme(this));
+			Debug.WriteLine($"OnRestoreDefaultsClick dialog failed: {ex.Message}");
+			return;
+		}
+		finally
+		{
+			_isDialogOpen = false;
+		}
+
+		if (result == ContentDialogResult.Primary)
+		{
+			try
+			{
+				ViewModel.RestoreDefaultsCommand.Execute(null);
+				SettingsSaved?.Invoke();
+				_suppressOutputUiEvents = true;
+				try { OutputModeCombo.SelectedIndex = (int)ViewModel.Settings.OutputMode; } finally { _suppressOutputUiEvents = false; }
+				_suppressMaterialChange = true;
+				try
+				{
+					ThemeCombo.SelectedIndex = (int)ViewModel.Settings.Theme;
+					MaterialCombo.SelectedIndex = IndexFromMaterial(ViewModel.Settings.BackgroundMaterial);
+					WallpaperCombo.SelectedIndex = (int)ViewModel.Settings.WallpaperSource;
+				}
+				finally
+				{
+					_suppressMaterialChange = false;
+				}
+				WallpaperLocalPanel.Visibility = ((ViewModel.Settings.WallpaperSource != WallpaperSource.LocalImage) ? Visibility.Collapsed : Visibility.Visible);
+				WallpaperPathText.Text = ViewModel.LocalWallpaperPath;
+				RefreshDevices();
+				RefreshFurinaPlayerAppearanceWorkbenchVisuals(LiquidGlassEngine.IsElementDarkTheme(this));
+			}
+			catch (Exception ex)
+			{
+				Debug.WriteLine($"OnRestoreDefaultsClick apply failed: {ex.Message}");
+			}
 		}
 	}
 
@@ -4456,24 +4507,50 @@ public sealed partial class SettingsPage : Page, IComponentConnector
 
 	private async void OnClearLibraryCacheClick(object sender, RoutedEventArgs e)
 	{
-		if (ViewModel == null) return;
-		var dlg = new ContentDialog
+		if (_isDialogOpen || ViewModel == null || XamlRoot == null) return;
+		_isDialogOpen = true;
+		ContentDialogResult result;
+		try
 		{
-			Title = Loc.T("清空曲库缓存"),
-			Content = Loc.T("将清理本地封面缓存文件、移除路径已失效的曲目索引并压缩 SQLite 曲库数据库（不会删除磁盘上的原始音乐文件）。是否继续？"),
-			PrimaryButtonText = Loc.T("立即清理"),
-			CloseButtonText = Loc.T("取消"),
-			DefaultButton = ContentDialogButton.Close,
-			XamlRoot = XamlRoot
-		};
-		if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+			var dlg = new ContentDialog
+			{
+				Title = Loc.T("清空曲库缓存"),
+				Content = Loc.T("将清理本地封面缓存文件、移除路径已失效的曲目索引并压缩 SQLite 曲库数据库（不会删除磁盘上的原始音乐文件）。是否继续？"),
+				PrimaryButtonText = Loc.T("立即清理"),
+				CloseButtonText = Loc.T("取消"),
+				DefaultButton = ContentDialogButton.Close,
+				XamlRoot = XamlRoot
+			};
+			result = await dlg.ShowAsync();
+		}
+		catch (Exception ex)
+		{
+			Debug.WriteLine($"OnClearLibraryCacheClick dialog failed: {ex.Message}");
+			return;
+		}
+		finally
+		{
+			_isDialogOpen = false;
+		}
 
-		if (_integrityStatusText != null) _integrityStatusText.Text = Loc.T("正在清理曲库缓存与压缩数据库...");
-		var res = await ViewModel.ClearLibraryCacheAsync();
-		if (_integrityStatusText != null)
+		if (result != ContentDialogResult.Primary) return;
+
+		try
 		{
-			double mb = res.FreedBytes / (1024.0 * 1024.0);
-			_integrityStatusText.Text = Loc.F("曲库缓存已清空：清理封面缓存 {0} 个（释放 {1:0.##} MB），移除失效曲目索引 {2} 条。", res.ClearedCoverFiles, mb, res.RemovedMissingTracks);
+			if (_integrityStatusText != null) _integrityStatusText.Text = Loc.T("正在清理曲库缓存与压缩数据库...");
+			var res = await ViewModel.ClearLibraryCacheAsync();
+			if (_integrityStatusText != null)
+			{
+				double mb = res.FreedBytes / (1024.0 * 1024.0);
+				_integrityStatusText.Text = Loc.F("曲库缓存已清空：清理封面缓存 {0} 个（释放 {1:0.##} MB），移除失效曲目索引 {2} 条。", res.ClearedCoverFiles, mb, res.RemovedMissingTracks);
+			}
+		}
+		catch (Exception ex)
+		{
+			if (_integrityStatusText != null)
+			{
+				_integrityStatusText.Text = Loc.F("操作异常：{0}", ex.Message);
+			}
 		}
 	}
 

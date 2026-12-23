@@ -3,7 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using FurinaPlayer.Core.Models;
@@ -13,6 +16,9 @@ namespace FurinaPlayer.Core.Services;
 public class StreamingTrackInfo
 {
 	public long Id { get; set; }
+	public string? SongMid { get; set; }
+	public string? ExternalId { get; set; }
+	public bool IsUserCreatedPlaylist { get; set; }
 	public string Title { get; set; } = string.Empty;
 	public string Artist { get; set; } = string.Empty;
 	public string Album { get; set; } = string.Empty;
@@ -46,12 +52,76 @@ public class StreamingService
 	private static readonly System.Net.CookieContainer _cookieContainer = new();
 	private static readonly HttpClient _http = new(new HttpClientHandler
 	{
-		CookieContainer = _cookieContainer,
-		UseCookies = true
+		UseCookies = false
 	})
 	{
 		Timeout = TimeSpan.FromSeconds(15)
 	};
+
+	/// <summary>
+	/// 清理 Cookie 头中的 CR/LF 控制字符，防止 HTTP 头注入异常。
+	/// </summary>
+	public static string SanitizeCookieHeader(string? cookie)
+	{
+		if (string.IsNullOrEmpty(cookie)) return string.Empty;
+		return cookie.Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
+	}
+
+	/// <summary>
+	/// 使用 SHA-256 截断生成稳定的正整数 64 位 ID（跨进程/跨重启确定性一致）。
+	/// </summary>
+	public static long ComputeDeterministicId(string? value)
+	{
+		if (string.IsNullOrEmpty(value)) return 0;
+		byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+		long raw = BitConverter.ToInt64(hash, 0) & long.MaxValue;
+		return raw == 0 ? 1 : raw;
+	}
+
+	private static long TryReadInt64(JsonElement obj, string prop)
+	{
+		if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return 0;
+		if (el.ValueKind == JsonValueKind.Number)
+		{
+			if (el.TryGetInt64(out long v)) return v;
+			if (el.TryGetDouble(out double d) && !double.IsNaN(d) && !double.IsInfinity(d)) return (long)d;
+		}
+		else if (el.ValueKind == JsonValueKind.String && long.TryParse(el.GetString(), out long parsed))
+		{
+			return parsed;
+		}
+		return 0;
+	}
+
+	private static int TryReadInt32(JsonElement obj, string prop)
+	{
+		if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return 0;
+		if (el.ValueKind == JsonValueKind.Number)
+		{
+			if (el.TryGetInt32(out int v)) return v;
+			if (el.TryGetInt64(out long l) && l >= int.MinValue && l <= int.MaxValue) return (int)l;
+		}
+		else if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), out int parsed))
+		{
+			return parsed;
+		}
+		return 0;
+	}
+
+	private static string? TryReadString(JsonElement obj, string prop)
+	{
+		if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty(prop, out var el)) return null;
+		return el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+	}
+
+	private static void TrySetCookieHeader(HttpRequestMessage req, string? cookie)
+	{
+		string sanitized = SanitizeCookieHeader(cookie);
+		if (!string.IsNullOrEmpty(sanitized))
+		{
+			req.Headers.TryAddWithoutValidation("Cookie", sanitized);
+		}
+	}
 
 	private readonly SettingsService? _settingsService;
 
@@ -252,11 +322,12 @@ public class StreamingService
 				{
 					string json = await resp.Content.ReadAsStringAsync();
 					using var doc = JsonDocument.Parse(json);
-					int code = doc.RootElement.TryGetProperty("code", out var cProp) ? cProp.GetInt32() : 801;
-					string msg = doc.RootElement.TryGetProperty("message", out var mProp) ? mProp.GetString() ?? "" : "";
-					string? cookie = doc.RootElement.TryGetProperty("cookie", out var kProp) ? kProp.GetString() : null;
-					string? nickname = doc.RootElement.TryGetProperty("nickname", out var nProp) ? nProp.GetString() : null;
-					string? avatarUrl = doc.RootElement.TryGetProperty("avatarUrl", out var aProp) ? aProp.GetString() : null;
+					int code = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadInt32(doc.RootElement, "code") : 801;
+					if (code == 0) code = 801;
+					string msg = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "message") ?? "" : "";
+					string? cookie = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "cookie") : null;
+					string? nickname = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "nickname") : null;
+					string? avatarUrl = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "avatarUrl") : null;
 					return (code, msg, cookie, nickname, avatarUrl);
 				}
 			}
@@ -281,11 +352,12 @@ public class StreamingService
 			using var resp = await _http.SendAsync(req);
 			string json = await resp.Content.ReadAsStringAsync();
 			using var doc = JsonDocument.Parse(json);
-			int code = doc.RootElement.TryGetProperty("code", out var cProp) ? cProp.GetInt32() : 801;
-			string msg = doc.RootElement.TryGetProperty("message", out var mProp) ? mProp.GetString() ?? "" : "";
-			string? cookie = doc.RootElement.TryGetProperty("cookie", out var kProp) ? kProp.GetString() : null;
-			string? nickname = doc.RootElement.TryGetProperty("nickname", out var nProp) ? nProp.GetString() : null;
-			string? avatarUrl = doc.RootElement.TryGetProperty("avatarUrl", out var aProp) ? aProp.GetString() : null;
+			int code = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadInt32(doc.RootElement, "code") : 801;
+			if (code == 0) code = 801;
+			string msg = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "message") ?? "" : "";
+			string? cookie = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "cookie") : null;
+			string? nickname = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "nickname") : null;
+			string? avatarUrl = doc.RootElement.ValueKind == JsonValueKind.Object ? TryReadString(doc.RootElement, "avatarUrl") : null;
 
 			// 授权成功时提取 Set-Cookie 中的 MUSIC_U
 			if (code == 803)
@@ -406,10 +478,10 @@ public class StreamingService
 
 					if (profileElem.ValueKind == JsonValueKind.Object)
 					{
-						long uid = profileElem.TryGetProperty("userId", out var u) ? u.GetInt64() : 0;
-						string nick = profileElem.TryGetProperty("nickname", out var n) ? n.GetString() ?? "网易云用户" : "网易云用户";
-						string avatar = profileElem.TryGetProperty("avatarUrl", out var a) ? a.GetString() ?? "" : "";
-						int vip = profileElem.TryGetProperty("vipType", out var v) ? v.GetInt32() : 0;
+						long uid = TryReadInt64(profileElem, "userId");
+						string nick = TryReadString(profileElem, "nickname") ?? "网易云用户";
+						string avatar = TryReadString(profileElem, "avatarUrl") ?? "";
+						int vip = TryReadInt32(profileElem, "vipType");
 
 						return new StreamingAccountInfo
 						{
@@ -434,19 +506,20 @@ public class StreamingService
 		{
 			using var req = new HttpRequestMessage(HttpMethod.Post, "https://music.163.com/api/nuser/account/get");
 			req.Headers.Referrer = new Uri("https://music.163.com/");
-			req.Headers.Add("Cookie", cookie);
+			TrySetCookieHeader(req, cookie);
 
 			using var resp = await _http.SendAsync(req);
 			if (resp.IsSuccessStatusCode)
 			{
 				string json = await resp.Content.ReadAsStringAsync();
 				using var doc = JsonDocument.Parse(json);
-				if (doc.RootElement.TryGetProperty("profile", out var profileElem) && profileElem.ValueKind == JsonValueKind.Object)
+				if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+					doc.RootElement.TryGetProperty("profile", out var profileElem) && profileElem.ValueKind == JsonValueKind.Object)
 				{
-					long uid = profileElem.TryGetProperty("userId", out var u) ? u.GetInt64() : 0;
-					string nick = profileElem.TryGetProperty("nickname", out var n) ? n.GetString() ?? "网易云用户" : "网易云用户";
-					string avatar = profileElem.TryGetProperty("avatarUrl", out var a) ? a.GetString() ?? "" : "";
-					int vip = profileElem.TryGetProperty("vipType", out var v) ? v.GetInt32() : 0;
+					long uid = TryReadInt64(profileElem, "userId");
+					string nick = TryReadString(profileElem, "nickname") ?? "网易云用户";
+					string avatar = TryReadString(profileElem, "avatarUrl") ?? "";
+					int vip = TryReadInt32(profileElem, "vipType");
 
 					return new StreamingAccountInfo
 					{
@@ -461,10 +534,11 @@ public class StreamingService
 						LoginTime = DateTime.Now
 					};
 				}
-				if (doc.RootElement.TryGetProperty("account", out var accElem) && accElem.ValueKind == JsonValueKind.Object)
+				if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+					doc.RootElement.TryGetProperty("account", out var accElem) && accElem.ValueKind == JsonValueKind.Object)
 				{
-					long uid = accElem.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
-					string userName = accElem.TryGetProperty("userName", out var uProp) ? uProp.GetString() ?? "网易云用户" : "网易云用户";
+					long uid = TryReadInt64(accElem, "id");
+					string userName = TryReadString(accElem, "userName") ?? "网易云用户";
 					return new StreamingAccountInfo
 					{
 						Platform = "网易云音乐",
@@ -555,6 +629,19 @@ public class StreamingService
 		var updated = await VerifyAndFetchNeteaseAccountAsync(CurrentNeteaseAccount.Cookie);
 		if (updated != null && updated.IsLoggedIn)
 		{
+			if (updated.UserId <= 0 && CurrentNeteaseAccount.UserId > 0)
+			{
+				updated.UserId = CurrentNeteaseAccount.UserId;
+				updated.UserIdStr = CurrentNeteaseAccount.UserIdStr;
+				if (string.IsNullOrWhiteSpace(updated.Nickname) || updated.Nickname == "网易云认证用户")
+				{
+					updated.Nickname = CurrentNeteaseAccount.Nickname;
+				}
+				if (string.IsNullOrWhiteSpace(updated.AvatarUrl))
+				{
+					updated.AvatarUrl = CurrentNeteaseAccount.AvatarUrl;
+				}
+			}
 			SaveNeteaseAccount(updated);
 			return true;
 		}
@@ -596,21 +683,26 @@ public class StreamingService
 				string testUrl = $"https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg?cid=205360838&userid={Uri.EscapeDataString(profileUserId)}&reqfrom=1";
 				using var req = new HttpRequestMessage(HttpMethod.Get, testUrl);
 				req.Headers.Referrer = new Uri("https://y.qq.com/");
-				req.Headers.Add("Cookie", cookie);
+				TrySetCookieHeader(req, cookie);
 				using var resp = await _http.SendAsync(req);
 				if (resp.IsSuccessStatusCode)
 				{
 					string json = await resp.Content.ReadAsStringAsync();
 					using var doc = JsonDocument.Parse(json);
-					if (doc.RootElement.TryGetProperty("data", out var data) && data.TryGetProperty("creator", out var cr))
+					if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+						doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object &&
+						data.TryGetProperty("creator", out var cr) && cr.ValueKind == JsonValueKind.Object)
 					{
-						if (cr.TryGetProperty("nick", out var nickProp) && !string.IsNullOrWhiteSpace(nickProp.GetString()))
-							nickname = nickProp.GetString()!;
-						if (cr.TryGetProperty("headpic", out var headProp) && !string.IsNullOrWhiteSpace(headProp.GetString()))
-							avatar = headProp.GetString()!;
-						if (cr.TryGetProperty("vip_level", out var vipProp) && vipProp.GetInt32() > 0)
+						string? nickVal = TryReadString(cr, "nick");
+						if (!string.IsNullOrWhiteSpace(nickVal))
+							nickname = nickVal;
+						string? headVal = TryReadString(cr, "headpic");
+						if (!string.IsNullOrWhiteSpace(headVal))
+							avatar = headVal;
+						int vipLvl = TryReadInt32(cr, "vip_level");
+						if (vipLvl > 0)
 						{
-							vipStatus = $"绿钻 VIP{vipProp.GetInt32()}";
+							vipStatus = $"绿钻 VIP{vipLvl}";
 						}
 					}
 				}
@@ -729,16 +821,25 @@ public class StreamingService
 				{
 					string json = await resp.Content.ReadAsStringAsync();
 					using var doc = JsonDocument.Parse(json);
-					if (doc.RootElement.TryGetProperty("display_name", out var dn)) nickname = dn.GetString() ?? nickname;
-					if (doc.RootElement.TryGetProperty("id", out var idProp)) uid = idProp.GetString() ?? "";
-					if (doc.RootElement.TryGetProperty("product", out var prodProp))
+					if (doc.RootElement.ValueKind == JsonValueKind.Object)
 					{
-						string prod = prodProp.GetString() ?? "";
-						vipStatus = prod.Equals("premium", StringComparison.OrdinalIgnoreCase) ? "Spotify Premium" : "Spotify Free";
-					}
-					if (doc.RootElement.TryGetProperty("images", out var imgArr) && imgArr.ValueKind == JsonValueKind.Array && imgArr.GetArrayLength() > 0)
-					{
-						if (imgArr[0].TryGetProperty("url", out var uProp)) avatar = uProp.GetString() ?? "";
+						string? dn = TryReadString(doc.RootElement, "display_name");
+						if (!string.IsNullOrWhiteSpace(dn)) nickname = dn;
+						string? idVal = TryReadString(doc.RootElement, "id");
+						if (!string.IsNullOrWhiteSpace(idVal)) uid = idVal;
+						string? prod = TryReadString(doc.RootElement, "product");
+						if (prod != null)
+						{
+							vipStatus = prod.Equals("premium", StringComparison.OrdinalIgnoreCase) ? "Spotify Premium" : "Spotify Free";
+						}
+						if (doc.RootElement.TryGetProperty("images", out var imgArr) && imgArr.ValueKind == JsonValueKind.Array && imgArr.GetArrayLength() > 0)
+						{
+							var firstImg = imgArr[0];
+							if (firstImg.ValueKind == JsonValueKind.Object)
+							{
+								avatar = TryReadString(firstImg, "url") ?? avatar;
+							}
+						}
 					}
 				}
 			}
@@ -785,10 +886,12 @@ public class StreamingService
 			if (account.Cookie.Contains("sp_dc="))
 			{
 				s.SpotifyCookie = account.Cookie;
+				s.SpotifyToken = null;
 			}
 			else
 			{
 				s.SpotifyToken = account.Cookie;
+				s.SpotifyCookie = null;
 			}
 			s.SpotifyProductType = account.VipStatus;
 		});
@@ -868,10 +971,109 @@ public class StreamingService
 	}
 
 	/// <summary>
-	/// 携带用户登录凭证解析歌曲最高保真直接播放流 URL (网易云 enhance/player/url)
+	/// 携带用户登录凭证解析歌曲最高保真直接播放流 URL (网易云 enhance/player/url / QQ 音乐 CgiGetVkey)
 	/// </summary>
-	public async Task<string> ResolvePlayUrlAsync(long songId, string platform = "网易云音乐", CancellationToken cancellationToken = default)
+	public Task<string> ResolvePlayUrlAsync(long songId, string platform = "网易云音乐", CancellationToken cancellationToken = default)
+		=> ResolvePlayUrlAsync(songId, platform, null, cancellationToken);
+
+	/// <summary>
+	/// 携带用户登录凭证解析歌曲直接播放流 URL；支持 QQ 音乐通过 songMid 调用 CgiGetVkey 获取播放地址。
+	/// </summary>
+	public async Task<string> ResolvePlayUrlAsync(long songId, string platform, string? songMid, CancellationToken cancellationToken = default)
 	{
+		if (platform.Contains("QQ", StringComparison.OrdinalIgnoreCase))
+		{
+			if (string.IsNullOrWhiteSpace(songMid))
+			{
+				return string.Empty;
+			}
+			try
+			{
+				string uin = string.IsNullOrWhiteSpace(CurrentQQAccount.UserIdStr) ? "0" : CurrentQQAccount.UserIdStr.Trim();
+				int loginFlag = CurrentQQAccount.IsLoggedIn ? 1 : 0;
+				var payload = new
+				{
+					req_0 = new
+					{
+						module = "vkey.GetVkeyServer",
+						method = "CgiGetVkey",
+						param = new
+						{
+							guid = "10000",
+							songmid = new[] { songMid.Trim() },
+							songtype = new[] { 0 },
+							uin,
+							loginflag = loginFlag,
+							platform = "20"
+						}
+					},
+					comm = new
+					{
+						uin,
+						format = "json",
+						ct = 24,
+						cv = 0
+					}
+				};
+				string body = JsonSerializer.Serialize(payload);
+				using var req = new HttpRequestMessage(HttpMethod.Post, "https://u.y.qq.com/cgi-bin/musicu.fcg");
+				req.Headers.Referrer = new Uri("https://y.qq.com/");
+				req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+				if (CurrentQQAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentQQAccount.Cookie))
+				{
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
+				}
+				using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+				timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
+				using var resp = await _http.SendAsync(req, timeoutCts.Token);
+				if (resp.IsSuccessStatusCode)
+				{
+					string json = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
+					using var doc = JsonDocument.Parse(json);
+					if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+						doc.RootElement.TryGetProperty("req_0", out var req0) && req0.ValueKind == JsonValueKind.Object &&
+						req0.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
+					{
+						string sip = "https://dl.stream.qqmusic.qq.com/";
+						if (data.TryGetProperty("sip", out var sipArr) && sipArr.ValueKind == JsonValueKind.Array)
+						{
+							foreach (var s in sipArr.EnumerateArray())
+							{
+								string? candidate = s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+								if (!string.IsNullOrWhiteSpace(candidate))
+								{
+									sip = candidate;
+									break;
+								}
+							}
+						}
+						if (data.TryGetProperty("midurlinfo", out var infoArr) && infoArr.ValueKind == JsonValueKind.Array && infoArr.GetArrayLength() > 0)
+						{
+							var firstInfo = infoArr[0];
+							if (firstInfo.ValueKind == JsonValueKind.Object)
+							{
+								string? purl = TryReadString(firstInfo, "purl");
+								if (!string.IsNullOrWhiteSpace(purl))
+								{
+									return sip.TrimEnd('/') + "/" + purl.TrimStart('/');
+								}
+							}
+						}
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				System.Diagnostics.Debug.WriteLine($"ResolvePlayUrlAsync QQ error: {ex.Message}");
+			}
+			return string.Empty;
+		}
+
+		if (platform.Contains("Spotify", StringComparison.OrdinalIgnoreCase))
+		{
+			return string.Empty;
+		}
+
 		if (platform == "网易云音乐" || platform == "Netease")
 		{
 			try
@@ -881,7 +1083,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("http://music.163.com/");
 				if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+					TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
 				}
 				using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 				timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -890,12 +1092,13 @@ public class StreamingService
 				{
 					string json = await resp.Content.ReadAsStringAsync(timeoutCts.Token);
 					using var doc = JsonDocument.Parse(json);
-					if (doc.RootElement.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array && dataArr.GetArrayLength() > 0)
+					if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+						doc.RootElement.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array && dataArr.GetArrayLength() > 0)
 					{
 						var s0 = dataArr[0];
-						if (s0.TryGetProperty("url", out var uProp))
+						if (s0.ValueKind == JsonValueKind.Object)
 						{
-							string? resolved = uProp.GetString();
+							string? resolved = TryReadString(s0, "url");
 							if (!string.IsNullOrWhiteSpace(resolved))
 							{
 								return resolved;
@@ -916,7 +1119,10 @@ public class StreamingService
 	public static bool IsCollectionItem(StreamingTrackInfo? info)
 	{
 		if (info == null) return false;
-		if (string.IsNullOrWhiteSpace(info.StreamUrl)) return true;
+		if (string.IsNullOrWhiteSpace(info.StreamUrl))
+		{
+			return string.IsNullOrWhiteSpace(info.SongMid);
+		}
 
 		string u = info.StreamUrl.Trim();
 		if (u.Contains("/album", StringComparison.OrdinalIgnoreCase) ||
@@ -965,10 +1171,235 @@ public class StreamingService
 		return false;
 	}
 
+	private static readonly Regex UrlTokenRegex = new(@"(?:https?://[^\s<>""'`]+|spotify:playlist:[A-Za-z0-9]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+	private static readonly char[] TrailingUrlPunctuation = { '.', ',', ';', ':', '!', '?', '"', '\'', ')', ']', '}', '>', '`', '。', '，', '、', '；', '：', '？', '！', '》', '】', '）', '」', '』', '”', '’', '…' };
+
+	private static string? ExtractFirstUrlToken(string? input)
+	{
+		if (string.IsNullOrWhiteSpace(input)) return null;
+		var match = UrlTokenRegex.Match(input);
+		if (!match.Success) return null;
+		return match.Value.TrimEnd(TrailingUrlPunctuation);
+	}
+
 	/// <summary>
-	/// 获取当前已登录用户的自建与收藏歌单列表（若未搜索关键词时默认展示）
+	/// 判断输入文本是否包含受支持的歌单短链接（需先跟随重定向还原真实链接）。
 	/// </summary>
-	public async Task<List<StreamingTrackInfo>> GetUserPlaylistsAsync(string platform = "网易云音乐", CancellationToken ct = default)
+	public static bool IsShortPlaylistUrl(string? input)
+	{
+		string? token = ExtractFirstUrlToken(input);
+		if (string.IsNullOrEmpty(token)) return false;
+		if (!Uri.TryCreate(token, UriKind.Absolute, out var uri)) return false;
+		string host = uri.Host;
+		if (host.Equals("163cn.tv", StringComparison.OrdinalIgnoreCase) ||
+			host.EndsWith(".163cn.tv", StringComparison.OrdinalIgnoreCase) ||
+			host.Equals("c6.y.qq.com", StringComparison.OrdinalIgnoreCase) ||
+			host.Equals("spotify.link", StringComparison.OrdinalIgnoreCase))
+		{
+			return true;
+		}
+		if (host.Equals("c.y.qq.com", StringComparison.OrdinalIgnoreCase) &&
+			uri.AbsolutePath.StartsWith("/base/fcgi-bin/u", StringComparison.OrdinalIgnoreCase))
+		{
+			return true;
+		}
+		return false;
+	}
+
+	private static string? GetQueryParamValue(string query, string key)
+	{
+		if (string.IsNullOrEmpty(query)) return null;
+		string trimmed = query.TrimStart('?');
+		foreach (var part in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
+		{
+			int eq = part.IndexOf('=');
+			if (eq <= 0) continue;
+			string k = Uri.UnescapeDataString(part[..eq]);
+			if (k.Equals(key, StringComparison.OrdinalIgnoreCase))
+			{
+				return Uri.UnescapeDataString(part[(eq + 1)..]);
+			}
+		}
+		return null;
+	}
+
+	/// <summary>
+	/// 从粘贴的链接或分享文案中解析歌单平台与 ID（支持网易云音乐、QQ 音乐与 Spotify）。
+	/// </summary>
+	public static bool TryParsePlaylistUrl(string? input, out string platform, out long numericId, out string externalId)
+	{
+		platform = string.Empty;
+		numericId = 0;
+		externalId = string.Empty;
+
+		string? token = ExtractFirstUrlToken(input);
+		if (string.IsNullOrEmpty(token)) return false;
+
+		if (token.StartsWith("spotify:playlist:", StringComparison.OrdinalIgnoreCase))
+		{
+			string spId = token["spotify:playlist:".Length..].Split('?', '&', '/')[0].Trim();
+			if (!string.IsNullOrEmpty(spId) && Regex.IsMatch(spId, @"^[A-Za-z0-9]+$"))
+			{
+				platform = "Spotify";
+				externalId = spId;
+				numericId = ComputeDeterministicId(spId);
+				return true;
+			}
+			return false;
+		}
+
+		if (!Uri.TryCreate(token, UriKind.Absolute, out var uri)) return false;
+		string host = uri.Host;
+		string path = uri.AbsolutePath;
+		string fragment = uri.Fragment ?? string.Empty;
+
+		// 1. Spotify
+		if (host.Equals("open.spotify.com", StringComparison.OrdinalIgnoreCase))
+		{
+			var m = Regex.Match(path, @"/playlist/([A-Za-z0-9]+)", RegexOptions.IgnoreCase);
+			if (m.Success)
+			{
+				platform = "Spotify";
+				externalId = m.Groups[1].Value;
+				numericId = ComputeDeterministicId(externalId);
+				return true;
+			}
+			return false;
+		}
+
+		// 2. 网易云音乐 (music.163.com / y.music.163.com)
+		if (host.Equals("music.163.com", StringComparison.OrdinalIgnoreCase) ||
+			host.Equals("y.music.163.com", StringComparison.OrdinalIgnoreCase))
+		{
+			string? rawId = null;
+			if (path.Contains("/playlist", StringComparison.OrdinalIgnoreCase))
+			{
+				var pm = Regex.Match(path, @"/playlist/(\d+)", RegexOptions.IgnoreCase);
+				if (pm.Success) rawId = pm.Groups[1].Value;
+				else rawId = GetQueryParamValue(uri.Query, "id");
+			}
+			if (string.IsNullOrEmpty(rawId) && fragment.Contains("playlist", StringComparison.OrdinalIgnoreCase))
+			{
+				int qIdx = fragment.IndexOf('?');
+				if (qIdx >= 0)
+				{
+					rawId = GetQueryParamValue(fragment[(qIdx + 1)..], "id");
+				}
+				else
+				{
+					var fm = Regex.Match(fragment, @"/playlist/(\d+)", RegexOptions.IgnoreCase);
+					if (fm.Success) rawId = fm.Groups[1].Value;
+				}
+			}
+			if (!string.IsNullOrEmpty(rawId) && long.TryParse(rawId, out long neId) && neId > 0)
+			{
+				platform = "网易云音乐";
+				numericId = neId;
+				externalId = neId.ToString();
+				return true;
+			}
+			return false;
+		}
+
+		// 3. QQ 音乐
+		if (host.Equals("qq.com", StringComparison.OrdinalIgnoreCase) ||
+			host.EndsWith(".qq.com", StringComparison.OrdinalIgnoreCase))
+		{
+			string? rawId = null;
+			var pathMatch = Regex.Match(path, @"/n/(?:ryqq|yqq)/playlist/(\d+)(?:\.html)?", RegexOptions.IgnoreCase);
+			if (pathMatch.Success)
+			{
+				rawId = pathMatch.Groups[1].Value;
+			}
+			if (string.IsNullOrEmpty(rawId))
+			{
+				rawId = GetQueryParamValue(uri.Query, "disstid")
+					?? GetQueryParamValue(uri.Query, "tid")
+					?? GetQueryParamValue(uri.Query, "id");
+			}
+			if (string.IsNullOrEmpty(rawId) && !string.IsNullOrEmpty(fragment))
+			{
+				int qIdx = fragment.IndexOf('?');
+				if (qIdx >= 0)
+				{
+					string fq = fragment[(qIdx + 1)..];
+					rawId = GetQueryParamValue(fq, "disstid")
+						?? GetQueryParamValue(fq, "tid")
+						?? GetQueryParamValue(fq, "id");
+				}
+				else
+				{
+					var fm = Regex.Match(fragment, @"/playlist/(\d+)", RegexOptions.IgnoreCase);
+					if (fm.Success) rawId = fm.Groups[1].Value;
+				}
+			}
+			if (!string.IsNullOrEmpty(rawId) && long.TryParse(rawId, out long qqId) && qqId > 0)
+			{
+				platform = "QQ 音乐";
+				numericId = qqId;
+				externalId = qqId.ToString();
+				return true;
+			}
+			return false;
+		}
+
+		return false;
+	}
+
+	/// <summary>
+	/// 跟随短链接重定向并还原最终歌单 URL（支持 163cn.tv、c.y.qq.com/base/fcgi-bin/u、c6.y.qq.com、spotify.link）。
+	/// </summary>
+	public async Task<string> ResolveShortPlaylistUrlAsync(string rawInput, CancellationToken ct = default)
+	{
+		string? token = ExtractFirstUrlToken(rawInput);
+		if (string.IsNullOrEmpty(token)) return rawInput?.Trim() ?? string.Empty;
+		if (!IsShortPlaylistUrl(token)) return token;
+
+		try
+		{
+			using var req = new HttpRequestMessage(HttpMethod.Get, token);
+			using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+			cts.CancelAfter(TimeSpan.FromSeconds(8));
+			using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+			string? finalUrl = resp.RequestMessage?.RequestUri?.ToString();
+			if (!string.IsNullOrWhiteSpace(finalUrl)) return finalUrl;
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Debug.WriteLine($"ResolveShortPlaylistUrlAsync error: {ex.Message}");
+		}
+
+		return token;
+	}
+
+	private string? GetSpotifyBearerToken()
+	{
+		if (!CurrentSpotifyAccount.IsLoggedIn || string.IsNullOrWhiteSpace(CurrentSpotifyAccount.Cookie))
+		{
+			return null;
+		}
+		string raw = CurrentSpotifyAccount.Cookie.Trim();
+		if (raw.Contains("sp_dc=", StringComparison.OrdinalIgnoreCase))
+		{
+			return null;
+		}
+		if (raw.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+		{
+			raw = raw[7..].Trim();
+		}
+		return string.IsNullOrWhiteSpace(raw) ? null : raw;
+	}
+
+	/// <summary>
+	/// 获取当前已登录用户的自建与收藏歌单列表（向后兼容重载，默认包含全部）。
+	/// </summary>
+	public Task<List<StreamingTrackInfo>> GetUserPlaylistsAsync(string platform = "网易云音乐", CancellationToken ct = default)
+		=> GetUserPlaylistsAsync(platform, createdOnly: false, ct);
+
+	/// <summary>
+	/// 获取当前已登录用户的歌单列表；createdOnly 为 true 时仅返回用户自建歌单。
+	/// </summary>
+	public async Task<List<StreamingTrackInfo>> GetUserPlaylistsAsync(string platform, bool createdOnly, CancellationToken ct = default)
 	{
 		var results = new List<StreamingTrackInfo>();
 
@@ -987,7 +1418,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("https://y.qq.com/");
 				if (!string.IsNullOrEmpty(CurrentQQAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentQQAccount.Cookie);
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -996,6 +1427,7 @@ public class StreamingService
 				{
 					string json = await resp.Content.ReadAsStringAsync(cts.Token);
 					results = ParseQqUserPlaylistsJson(json);
+					if (createdOnly) results = results.Where(p => p.IsUserCreatedPlaylist).ToList();
 					if (results.Count > 0) return results;
 				}
 			}
@@ -1006,10 +1438,81 @@ public class StreamingService
 			return results;
 		}
 
-		// 2. 网易云音乐用户自建与收藏歌单
-		if (!CurrentNeteaseAccount.IsLoggedIn || CurrentNeteaseAccount.UserId <= 0)
+		// 2. Spotify 用户歌单
+		if (platform.Contains("Spotify", StringComparison.OrdinalIgnoreCase))
+		{
+			string? token = GetSpotifyBearerToken();
+			if (string.IsNullOrWhiteSpace(token)) return results;
+			try
+			{
+				using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.spotify.com/v1/me/playlists?limit=50");
+				req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+				cts.CancelAfter(TimeSpan.FromSeconds(8));
+				using var resp = await _http.SendAsync(req, cts.Token);
+				if (resp.IsSuccessStatusCode)
+				{
+					string json = await resp.Content.ReadAsStringAsync(cts.Token);
+					results = ParseSpotifyUserPlaylistsJson(json, CurrentSpotifyAccount.UserIdStr, createdOnly);
+				}
+			}
+			catch (Exception ex)
+			{
+				System.Diagnostics.Debug.WriteLine($"GetUserPlaylistsAsync Spotify error: {ex.Message}");
+			}
+			return results;
+		}
+
+		// 3. 网易云音乐用户自建与收藏歌单
+		if (!CurrentNeteaseAccount.IsLoggedIn)
 		{
 			return results;
+		}
+
+		if (CurrentNeteaseAccount.UserId <= 0 && !string.IsNullOrWhiteSpace(CurrentNeteaseAccount.Cookie))
+		{
+			try
+			{
+				var recovered = await VerifyAndFetchNeteaseAccountAsync(CurrentNeteaseAccount.Cookie);
+				if (recovered != null && recovered.UserId > 0)
+				{
+					SaveNeteaseAccount(recovered);
+				}
+			}
+			catch { }
+		}
+
+		if (CurrentNeteaseAccount.UserId <= 0)
+		{
+			return results;
+		}
+
+		string? customBase = _settingsService?.Load().StreamingApiBaseUrl?.TrimEnd('/');
+		if (!string.IsNullOrEmpty(customBase))
+		{
+			try
+			{
+				string customUrl = $"{customBase}/user/playlist?uid={CurrentNeteaseAccount.UserId}&limit=50&offset=0";
+				using var req = new HttpRequestMessage(HttpMethod.Get, customUrl);
+				if (!string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
+				{
+					TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
+				}
+				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+				cts.CancelAfter(TimeSpan.FromSeconds(8));
+				using var resp = await _http.SendAsync(req, cts.Token);
+				if (resp.IsSuccessStatusCode)
+				{
+					string json = await resp.Content.ReadAsStringAsync(cts.Token);
+					results = ParseNeteaseUserPlaylistsJson(json, CurrentNeteaseAccount.UserId, platform);
+					if (createdOnly) results = results.Where(p => p.IsUserCreatedPlaylist).ToList();
+					if (results.Count > 0) return results;
+				}
+			}
+			catch (Exception ex)
+			{
+				System.Diagnostics.Debug.WriteLine($"GetUserPlaylistsAsync Netease custom error: {ex.Message}");
+			}
 		}
 
 		try
@@ -1019,7 +1522,7 @@ public class StreamingService
 			req.Headers.Referrer = new Uri("https://music.163.com/");
 			if (!string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
 			{
-				req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+				TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
 			}
 			using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 			cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1028,6 +1531,7 @@ public class StreamingService
 			{
 				string json = await resp.Content.ReadAsStringAsync(cts.Token);
 				results = ParseNeteaseUserPlaylistsJson(json, CurrentNeteaseAccount.UserId, platform);
+				if (createdOnly) results = results.Where(p => p.IsUserCreatedPlaylist).ToList();
 			}
 		}
 		catch (Exception ex)
@@ -1039,7 +1543,261 @@ public class StreamingService
 	}
 
 	/// <summary>
-	/// 获取指定歌单内的完整曲目列表（支持网易云音乐与 QQ 音乐）
+	/// 通过粘贴的歌单链接读取歌单元数据及完整曲目列表（支持网易云音乐、QQ 音乐、Spotify 及常见短链）。
+	/// </summary>
+	public async Task<(StreamingTrackInfo? Playlist, List<StreamingTrackInfo> Tracks, string? ErrorMessage)> GetPlaylistByUrlAsync(string playlistUrl, CancellationToken ct = default)
+	{
+		if (string.IsNullOrWhiteSpace(playlistUrl))
+		{
+			return (null, new List<StreamingTrackInfo>(), Loc.T("请输入有效的歌单链接。"));
+		}
+
+		string resolvedUrl = await ResolveShortPlaylistUrlAsync(playlistUrl, ct);
+		if (!TryParsePlaylistUrl(resolvedUrl, out string platform, out long numericId, out string externalId))
+		{
+			return (null, new List<StreamingTrackInfo>(), Loc.T("无法识别该歌单链接，目前支持网易云音乐、QQ 音乐和 Spotify 歌单链接。"));
+		}
+
+		// 1. 网易云音乐
+		if (platform == "网易云音乐")
+		{
+			try
+			{
+				string apiUrl = $"http://music.163.com/api/v6/playlist/detail?id={numericId}&n=1000";
+				using var req = new HttpRequestMessage(HttpMethod.Get, apiUrl);
+				req.Headers.Referrer = new Uri("http://music.163.com/");
+				if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
+				{
+					TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
+				}
+				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+				cts.CancelAfter(TimeSpan.FromSeconds(10));
+				using var resp = await _http.SendAsync(req, cts.Token);
+				if (!resp.IsSuccessStatusCode)
+				{
+					return (null, new List<StreamingTrackInfo>(), Loc.F("读取歌单失败，服务器返回状态码 {0}。", (int)resp.StatusCode));
+				}
+
+				string json = await resp.Content.ReadAsStringAsync(cts.Token);
+				using var doc = JsonDocument.Parse(json);
+				if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+					!doc.RootElement.TryGetProperty("playlist", out var plElem) ||
+					plElem.ValueKind != JsonValueKind.Object)
+				{
+					return (null, new List<StreamingTrackInfo>(), Loc.T("未能解析到网易云歌单信息，请确认链接有效或已登录。"));
+				}
+
+				string name = TryReadString(plElem, "name") ?? $"歌单 {numericId}";
+				string creator = "网易云用户";
+				long creatorId = 0;
+				if (plElem.TryGetProperty("creator", out var crElem) && crElem.ValueKind == JsonValueKind.Object)
+				{
+					creator = TryReadString(crElem, "nickname") ?? creator;
+					creatorId = TryReadInt64(crElem, "userId");
+				}
+				string? cover = TryReadString(plElem, "coverImgUrl");
+				if (!string.IsNullOrWhiteSpace(cover) && cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+				{
+					cover = "https://" + cover[7..];
+				}
+				int trackCount = TryReadInt32(plElem, "trackCount");
+				bool isOwn = CurrentNeteaseAccount.UserId > 0 && creatorId == CurrentNeteaseAccount.UserId;
+
+				var playlistInfo = new StreamingTrackInfo
+				{
+					Id = numericId,
+					ExternalId = numericId.ToString(),
+					IsUserCreatedPlaylist = isOwn,
+					Title = name,
+					Artist = $"创建者: {creator}",
+					Album = $"包含 {trackCount} 首歌曲",
+					StreamUrl = $"http://music.163.com/playlist?id={numericId}",
+					CoverUrl = cover,
+					Duration = TimeSpan.Zero,
+					Quality = isOwn ? "网易云音乐 自建歌单" : "网易云音乐 精选歌单",
+					Source = "网易云音乐"
+				};
+
+				var tracks = ParseNeteasePlaylistTracksJson(json, playlistInfo);
+				var existingIds = new HashSet<long>(tracks.Select(t => t.Id));
+
+				// 如果 trackIds 多于已返回 tracks，分批调用 /api/v3/song/detail 补全（每批 100，最多 500 首）
+				if (plElem.TryGetProperty("trackIds", out var trackIdsElem) && trackIdsElem.ValueKind == JsonValueKind.Array)
+				{
+					var missingIds = new List<long>();
+					int totalSeen = 0;
+					foreach (var tidObj in trackIdsElem.EnumerateArray())
+					{
+						if (totalSeen >= 500) break;
+						totalSeen++;
+						long tid = tidObj.ValueKind == JsonValueKind.Object
+							? TryReadInt64(tidObj, "id")
+							: (tidObj.ValueKind == JsonValueKind.Number ? tidObj.GetInt64() : 0);
+						if (tid > 0 && !existingIds.Contains(tid))
+						{
+							missingIds.Add(tid);
+						}
+					}
+
+					for (int i = 0; i < missingIds.Count; i += 100)
+					{
+						var chunk = missingIds.Skip(i).Take(100).ToList();
+						string cParam = "[" + string.Join(",", chunk.Select(id => $"{{\"id\":{id}}}")) + "]";
+						string detailUrl = $"http://music.163.com/api/v3/song/detail?c={Uri.EscapeDataString(cParam)}";
+						try
+						{
+							using var dReq = new HttpRequestMessage(HttpMethod.Get, detailUrl);
+							dReq.Headers.Referrer = new Uri("http://music.163.com/");
+							if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
+							{
+								TrySetCookieHeader(dReq, CurrentNeteaseAccount.Cookie);
+							}
+							using var dCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+							dCts.CancelAfter(TimeSpan.FromSeconds(8));
+							using var dResp = await _http.SendAsync(dReq, dCts.Token);
+							if (dResp.IsSuccessStatusCode)
+							{
+								string dJson = await dResp.Content.ReadAsStringAsync(dCts.Token);
+								using var dDoc = JsonDocument.Parse(dJson);
+								if (dDoc.RootElement.ValueKind == JsonValueKind.Object &&
+									dDoc.RootElement.TryGetProperty("songs", out var songsArr) &&
+									songsArr.ValueKind == JsonValueKind.Array)
+								{
+									var extra = ParseNeteaseSongsArray(songsArr, "网易云音乐", playlistInfo.Title, playlistInfo.CoverUrl, "歌单曲目 / 无损 FLAC");
+									foreach (var t in extra)
+									{
+										if (existingIds.Add(t.Id)) tracks.Add(t);
+									}
+								}
+							}
+						}
+						catch (Exception ex)
+						{
+							System.Diagnostics.Debug.WriteLine($"GetPlaylistByUrlAsync Netease detail chunk error: {ex.Message}");
+						}
+					}
+				}
+
+				if (trackCount <= 0 || tracks.Count > trackCount)
+				{
+					playlistInfo.Album = $"包含 {tracks.Count} 首歌曲";
+				}
+				return (playlistInfo, tracks, null);
+			}
+			catch (Exception ex)
+			{
+				return (null, new List<StreamingTrackInfo>(), Loc.F("读取网易云歌单失败: {0}", ex.Message));
+			}
+		}
+
+		// 2. QQ 音乐
+		if (platform == "QQ 音乐")
+		{
+			try
+			{
+				string apiUrl = $"https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid={numericId}&format=json";
+				using var req = new HttpRequestMessage(HttpMethod.Get, apiUrl);
+				req.Headers.Referrer = new Uri("https://y.qq.com/");
+				if (CurrentQQAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentQQAccount.Cookie))
+				{
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
+				}
+				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+				cts.CancelAfter(TimeSpan.FromSeconds(10));
+				using var resp = await _http.SendAsync(req, cts.Token);
+				if (!resp.IsSuccessStatusCode)
+				{
+					return (null, new List<StreamingTrackInfo>(), Loc.F("读取歌单失败，服务器返回状态码 {0}。", (int)resp.StatusCode));
+				}
+
+				string json = await resp.Content.ReadAsStringAsync(cts.Token);
+				using var doc = JsonDocument.Parse(json);
+				if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+					!doc.RootElement.TryGetProperty("cdlist", out var cdList) ||
+					cdList.ValueKind != JsonValueKind.Array ||
+					cdList.GetArrayLength() == 0 ||
+					cdList[0].ValueKind != JsonValueKind.Object)
+				{
+					return (null, new List<StreamingTrackInfo>(), Loc.T("未能解析到 QQ 音乐歌单信息，请确认链接有效或已登录。"));
+				}
+
+				var cd0 = cdList[0];
+				string name = TryReadString(cd0, "dissname") ?? $"QQ 歌单 {numericId}";
+				string creator = TryReadString(cd0, "nickname") ?? "QQ 音乐";
+				string? cover = TryReadString(cd0, "logo");
+				if (!string.IsNullOrWhiteSpace(cover) && cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+				{
+					cover = "https://" + cover[7..];
+				}
+				string ownerUin = TryReadString(cd0, "uin") ?? TryReadInt64(cd0, "uin").ToString();
+				bool isOwn = !string.IsNullOrWhiteSpace(CurrentQQAccount.UserIdStr) &&
+					string.Equals(CurrentQQAccount.UserIdStr.Trim(), ownerUin.Trim(), StringComparison.OrdinalIgnoreCase);
+
+				var playlistInfo = new StreamingTrackInfo
+				{
+					Id = numericId,
+					ExternalId = numericId.ToString(),
+					IsUserCreatedPlaylist = isOwn,
+					Title = name,
+					Artist = $"创建者: {creator}",
+					Album = "包含 0 首歌曲",
+					StreamUrl = $"https://y.qq.com/n/ryqq/playlist/{numericId}",
+					CoverUrl = cover,
+					Duration = TimeSpan.Zero,
+					Quality = isOwn ? "QQ 音乐 自建歌单" : "QQ 音乐 精选歌单",
+					Source = "QQ 音乐"
+				};
+
+				var tracks = ParseQqPlaylistTracksJson(json, playlistInfo);
+				playlistInfo.Album = $"包含 {tracks.Count} 首歌曲";
+				return (playlistInfo, tracks, null);
+			}
+			catch (Exception ex)
+			{
+				return (null, new List<StreamingTrackInfo>(), Loc.F("读取 QQ 音乐歌单失败: {0}", ex.Message));
+			}
+		}
+
+		// 3. Spotify
+		if (platform == "Spotify")
+		{
+			string? token = GetSpotifyBearerToken();
+			if (string.IsNullOrWhiteSpace(token))
+			{
+				return (null, new List<StreamingTrackInfo>(), Loc.T("读取 Spotify 歌单需要先导入 Spotify Bearer Access Token 登录。"));
+			}
+			try
+			{
+				string apiUrl = $"https://api.spotify.com/v1/playlists/{Uri.EscapeDataString(externalId)}";
+				using var req = new HttpRequestMessage(HttpMethod.Get, apiUrl);
+				req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+				cts.CancelAfter(TimeSpan.FromSeconds(10));
+				using var resp = await _http.SendAsync(req, cts.Token);
+				if (!resp.IsSuccessStatusCode)
+				{
+					return (null, new List<StreamingTrackInfo>(), Loc.F("读取 Spotify 歌单失败，服务器返回状态码 {0}。", (int)resp.StatusCode));
+				}
+
+				string json = await resp.Content.ReadAsStringAsync(cts.Token);
+				var (playlistInfo, tracks) = ParseSpotifyPlaylistDetailJson(json, CurrentSpotifyAccount.UserIdStr);
+				if (playlistInfo == null)
+				{
+					return (null, new List<StreamingTrackInfo>(), Loc.T("未能解析到 Spotify 歌单信息，请检查链接或 Token 是否有效。"));
+				}
+				return (playlistInfo, tracks, null);
+			}
+			catch (Exception ex)
+			{
+				return (null, new List<StreamingTrackInfo>(), Loc.F("读取 Spotify 歌单失败: {0}", ex.Message));
+			}
+		}
+
+		return (null, new List<StreamingTrackInfo>(), Loc.T("暂不支持该平台的歌单链接。"));
+	}
+
+	/// <summary>
+	/// 获取指定歌单内的完整曲目列表（支持网易云音乐、QQ 音乐与 Spotify）
 	/// </summary>
 	public async Task<List<StreamingTrackInfo>> GetPlaylistTracksAsync(StreamingTrackInfo playlistItem, CancellationToken ct = default)
 	{
@@ -1049,6 +1807,20 @@ public class StreamingService
 		long id = playlistItem.Id;
 		string streamUrl = playlistItem.StreamUrl ?? string.Empty;
 		string platform = string.IsNullOrWhiteSpace(playlistItem.Source) ? "网易云音乐" : playlistItem.Source;
+
+		// 0. Spotify 歌单曲目解析
+		if (platform.Contains("Spotify", StringComparison.OrdinalIgnoreCase) || streamUrl.Contains("open.spotify.com", StringComparison.OrdinalIgnoreCase))
+		{
+			string targetUrl = !string.IsNullOrWhiteSpace(streamUrl)
+				? streamUrl
+				: (!string.IsNullOrWhiteSpace(playlistItem.ExternalId) ? $"https://open.spotify.com/playlist/{playlistItem.ExternalId}" : string.Empty);
+			if (!string.IsNullOrWhiteSpace(targetUrl))
+			{
+				var (_, spTracks, _) = await GetPlaylistByUrlAsync(targetUrl, ct);
+				return spTracks;
+			}
+			return tracks;
+		}
 
 		// 1. QQ 音乐歌单曲目解析
 		if (platform.Contains("QQ", StringComparison.OrdinalIgnoreCase) || streamUrl.Contains("qq.com", StringComparison.OrdinalIgnoreCase))
@@ -1060,7 +1832,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("https://y.qq.com/");
 				if (CurrentQQAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentQQAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentQQAccount.Cookie);
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1088,7 +1860,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("http://music.163.com/");
 				if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+					TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1119,39 +1891,44 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return created;
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("playlist", out var plArr) || plArr.ValueKind != JsonValueKind.Array)
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("playlist", out var plArr) ||
+			plArr.ValueKind != JsonValueKind.Array)
 		{
 			return created;
 		}
 
 		foreach (var pl in plArr.EnumerateArray())
 		{
-			long plId = pl.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+			if (pl.ValueKind != JsonValueKind.Object) continue;
+			long plId = TryReadInt64(pl, "id");
 			if (plId <= 0) continue;
 
-			string name = pl.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知歌单" : "未知歌单";
+			string name = TryReadString(pl, "name") ?? "未知歌单";
 			string creator = "个人歌单";
 			long creatorId = 0;
 			if (pl.TryGetProperty("creator", out var crElem) && crElem.ValueKind == JsonValueKind.Object)
 			{
-				if (crElem.TryGetProperty("nickname", out var nickProp)) creator = nickProp.GetString() ?? creator;
-				if (crElem.TryGetProperty("userId", out var uidProp)) creatorId = uidProp.GetInt64();
+				creator = TryReadString(crElem, "nickname") ?? creator;
+				creatorId = TryReadInt64(crElem, "userId");
 			}
-			bool isSub = pl.TryGetProperty("subscribed", out var subProp) && subProp.ValueKind == JsonValueKind.True;
-			bool isOwn = !isSub || (currentUserId > 0 && creatorId == currentUserId);
+			bool hasSub = pl.TryGetProperty("subscribed", out var subProp) &&
+				(subProp.ValueKind == JsonValueKind.True || subProp.ValueKind == JsonValueKind.False);
+			bool isSub = hasSub && subProp.ValueKind == JsonValueKind.True;
+			bool isOwn = (currentUserId > 0 && creatorId > 0) ? (creatorId == currentUserId) : !isSub;
 
-			string? cover = null;
-			if (pl.TryGetProperty("coverImgUrl", out var cProp)) cover = cProp.GetString();
-			else if (pl.TryGetProperty("picUrl", out var pProp)) cover = pProp.GetString();
+			string? cover = TryReadString(pl, "coverImgUrl") ?? TryReadString(pl, "picUrl");
 			if (!string.IsNullOrWhiteSpace(cover) && cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 			{
 				cover = "https://" + cover[7..];
 			}
 
-			int trackCount = pl.TryGetProperty("trackCount", out var tcProp) ? tcProp.GetInt32() : 0;
+			int trackCount = TryReadInt32(pl, "trackCount");
 			var item = new StreamingTrackInfo
 			{
 				Id = plId,
+				ExternalId = plId.ToString(),
+				IsUserCreatedPlaylist = isOwn,
 				Title = name,
 				Artist = $"创建者: {creator}",
 				Album = $"包含 {trackCount} 首歌曲",
@@ -1178,7 +1955,9 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return playlists;
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+			dataElem.ValueKind != JsonValueKind.Object ||
 			!dataElem.TryGetProperty("cdlist", out var cdList) ||
 			cdList.ValueKind != JsonValueKind.Array)
 		{
@@ -1187,23 +1966,25 @@ public class StreamingService
 
 		foreach (var pl in cdList.EnumerateArray())
 		{
-			long dissid = pl.TryGetProperty("tid", out var idProp) ? idProp.GetInt64()
-				: (pl.TryGetProperty("dissid", out var dProp) ? dProp.GetInt64() : 0);
+			if (pl.ValueKind != JsonValueKind.Object) continue;
+			long dissid = TryReadInt64(pl, "tid");
+			if (dissid <= 0) dissid = TryReadInt64(pl, "dissid");
 			if (dissid <= 0) continue;
 
-			string name = pl.TryGetProperty("diss_name", out var nProp) ? nProp.GetString() ?? "未知歌单"
-				: (pl.TryGetProperty("dissname", out var nProp2) ? nProp2.GetString() ?? "未知歌单" : "未知歌单");
-			string? cover = pl.TryGetProperty("diss_cover", out var cProp) ? cProp.GetString()
-				: (pl.TryGetProperty("logo", out var lProp) ? lProp.GetString() : null);
+			string name = TryReadString(pl, "diss_name") ?? TryReadString(pl, "dissname") ?? "未知歌单";
+			string? cover = TryReadString(pl, "diss_cover") ?? TryReadString(pl, "logo");
 			if (!string.IsNullOrWhiteSpace(cover) && cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 			{
 				cover = "https://" + cover[7..];
 			}
-			int trackCount = pl.TryGetProperty("song_cnt", out var tcProp) ? tcProp.GetInt32() : 0;
+			int trackCount = TryReadInt32(pl, "song_cnt");
+			if (trackCount <= 0) trackCount = TryReadInt32(pl, "songnum");
 
 			playlists.Add(new StreamingTrackInfo
 			{
 				Id = dissid,
+				ExternalId = dissid.ToString(),
+				IsUserCreatedPlaylist = true,
 				Title = name,
 				Artist = "QQ 音乐自建歌单",
 				Album = $"包含 {trackCount} 首歌曲",
@@ -1219,40 +2000,206 @@ public class StreamingService
 	}
 
 	/// <summary>
-	/// 解析网易云音乐歌单详情 JSON (/api/v6/playlist/detail) 中的完整曲目列表
+	/// 解析 Spotify 用户歌单 JSON (/v1/me/playlists)
 	/// </summary>
-	public static List<StreamingTrackInfo> ParseNeteasePlaylistTracksJson(string json, StreamingTrackInfo? playlistItem = null)
+	public static List<StreamingTrackInfo> ParseSpotifyUserPlaylistsJson(string json, string? currentUserId = null, bool createdOnly = false)
 	{
-		var tracks = new List<StreamingTrackInfo>();
-		if (string.IsNullOrWhiteSpace(json)) return tracks;
+		var playlists = new List<StreamingTrackInfo>();
+		if (string.IsNullOrWhiteSpace(json)) return playlists;
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("playlist", out var plElem) ||
-			!plElem.TryGetProperty("tracks", out var tracksElem) ||
-			tracksElem.ValueKind != JsonValueKind.Array)
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("items", out var itemsElem) ||
+			itemsElem.ValueKind != JsonValueKind.Array)
 		{
-			return tracks;
+			return playlists;
 		}
 
-		string fallbackCover = playlistItem?.CoverUrl ?? string.Empty;
-		if (plElem.TryGetProperty("coverImgUrl", out var plCoverProp))
+		foreach (var pl in itemsElem.EnumerateArray())
 		{
-			string? c = plCoverProp.GetString();
-			if (!string.IsNullOrWhiteSpace(c)) fallbackCover = c;
-		}
-		if (!string.IsNullOrWhiteSpace(fallbackCover) && fallbackCover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-		{
-			fallbackCover = "https://" + fallbackCover[7..];
+			if (pl.ValueKind != JsonValueKind.Object) continue;
+			string? extId = TryReadString(pl, "id");
+			if (string.IsNullOrWhiteSpace(extId)) continue;
+
+			string name = TryReadString(pl, "name") ?? "未知歌单";
+			string ownerName = "Spotify 用户";
+			string? ownerId = null;
+			if (pl.TryGetProperty("owner", out var ownerElem) && ownerElem.ValueKind == JsonValueKind.Object)
+			{
+				ownerId = TryReadString(ownerElem, "id");
+				ownerName = TryReadString(ownerElem, "display_name") ?? ownerId ?? ownerName;
+			}
+
+			bool isOwn = !string.IsNullOrWhiteSpace(currentUserId) &&
+				!string.IsNullOrWhiteSpace(ownerId) &&
+				string.Equals(currentUserId.Trim(), ownerId.Trim(), StringComparison.OrdinalIgnoreCase);
+
+			if (createdOnly && !isOwn) continue;
+
+			int trackCount = 0;
+			if (pl.TryGetProperty("tracks", out var trElem) && trElem.ValueKind == JsonValueKind.Object)
+			{
+				trackCount = TryReadInt32(trElem, "total");
+			}
+
+			string? cover = null;
+			if (pl.TryGetProperty("images", out var imgArr) && imgArr.ValueKind == JsonValueKind.Array && imgArr.GetArrayLength() > 0 && imgArr[0].ValueKind == JsonValueKind.Object)
+			{
+				cover = TryReadString(imgArr[0], "url");
+			}
+
+			string streamUrl = $"https://open.spotify.com/playlist/{extId}";
+			if (pl.TryGetProperty("external_urls", out var extUrls) && extUrls.ValueKind == JsonValueKind.Object)
+			{
+				string? spUrl = TryReadString(extUrls, "spotify");
+				if (!string.IsNullOrWhiteSpace(spUrl)) streamUrl = spUrl;
+			}
+
+			playlists.Add(new StreamingTrackInfo
+			{
+				Id = ComputeDeterministicId(extId),
+				ExternalId = extId,
+				IsUserCreatedPlaylist = isOwn,
+				Title = name,
+				Artist = $"创建者: {ownerName}",
+				Album = $"包含 {trackCount} 首歌曲",
+				StreamUrl = streamUrl,
+				CoverUrl = cover,
+				Duration = TimeSpan.Zero,
+				Quality = isOwn ? "Spotify 自建歌单" : "Spotify 收藏歌单",
+				Source = "Spotify"
+			});
 		}
 
-		string platform = string.IsNullOrWhiteSpace(playlistItem?.Source) ? "网易云音乐" : playlistItem.Source;
+		return playlists;
+	}
 
-		foreach (var song in tracksElem.EnumerateArray())
+	/// <summary>
+	/// 解析 Spotify 歌单详情 JSON (/v1/playlists/{id})
+	/// </summary>
+	public static (StreamingTrackInfo? Playlist, List<StreamingTrackInfo> Tracks) ParseSpotifyPlaylistDetailJson(string json, string? currentUserId = null)
+	{
+		var tracks = new List<StreamingTrackInfo>();
+		if (string.IsNullOrWhiteSpace(json)) return (null, tracks);
+
+		using var doc = JsonDocument.Parse(json);
+		var root = doc.RootElement;
+		if (root.ValueKind != JsonValueKind.Object) return (null, tracks);
+
+		string? extId = TryReadString(root, "id");
+		if (string.IsNullOrWhiteSpace(extId)) return (null, tracks);
+
+		string name = TryReadString(root, "name") ?? "Spotify 歌单";
+		string ownerName = "Spotify 用户";
+		string? ownerId = null;
+		if (root.TryGetProperty("owner", out var ownerElem) && ownerElem.ValueKind == JsonValueKind.Object)
 		{
-			long songId = song.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+			ownerId = TryReadString(ownerElem, "id");
+			ownerName = TryReadString(ownerElem, "display_name") ?? ownerId ?? ownerName;
+		}
+		bool isOwn = !string.IsNullOrWhiteSpace(currentUserId) &&
+			!string.IsNullOrWhiteSpace(ownerId) &&
+			string.Equals(currentUserId.Trim(), ownerId.Trim(), StringComparison.OrdinalIgnoreCase);
+
+		string? cover = null;
+		if (root.TryGetProperty("images", out var imgArr) && imgArr.ValueKind == JsonValueKind.Array && imgArr.GetArrayLength() > 0 && imgArr[0].ValueKind == JsonValueKind.Object)
+		{
+			cover = TryReadString(imgArr[0], "url");
+		}
+
+		string playlistUrl = $"https://open.spotify.com/playlist/{extId}";
+		if (root.TryGetProperty("external_urls", out var extUrls) && extUrls.ValueKind == JsonValueKind.Object)
+		{
+			string? spUrl = TryReadString(extUrls, "spotify");
+			if (!string.IsNullOrWhiteSpace(spUrl)) playlistUrl = spUrl;
+		}
+
+		if (root.TryGetProperty("tracks", out var tracksObj) && tracksObj.ValueKind == JsonValueKind.Object &&
+			tracksObj.TryGetProperty("items", out var itemsArr) && itemsArr.ValueKind == JsonValueKind.Array)
+		{
+			foreach (var item in itemsArr.EnumerateArray())
+			{
+				if (item.ValueKind != JsonValueKind.Object) continue;
+				if (!item.TryGetProperty("track", out var tr) || tr.ValueKind != JsonValueKind.Object) continue;
+				string? trackId = TryReadString(tr, "id");
+				string? trackName = TryReadString(tr, "name");
+				if (string.IsNullOrWhiteSpace(trackName)) continue;
+
+				string artist = "未知艺术家";
+				if (tr.TryGetProperty("artists", out var arts) && arts.ValueKind == JsonValueKind.Array)
+				{
+					var names = new List<string>();
+					foreach (var a in arts.EnumerateArray())
+					{
+						if (a.ValueKind == JsonValueKind.Object)
+						{
+							string? an = TryReadString(a, "name");
+							if (!string.IsNullOrWhiteSpace(an)) names.Add(an);
+						}
+					}
+					if (names.Count > 0) artist = string.Join(" , ", names);
+				}
+
+				string albumName = name;
+				string? trackCover = cover;
+				if (tr.TryGetProperty("album", out var alb) && alb.ValueKind == JsonValueKind.Object)
+				{
+					albumName = TryReadString(alb, "name") ?? albumName;
+					if (alb.TryGetProperty("images", out var aImgs) && aImgs.ValueKind == JsonValueKind.Array && aImgs.GetArrayLength() > 0 && aImgs[0].ValueKind == JsonValueKind.Object)
+					{
+						trackCover = TryReadString(aImgs[0], "url") ?? trackCover;
+					}
+				}
+
+				long durationMs = TryReadInt64(tr, "duration_ms");
+				string previewUrl = TryReadString(tr, "preview_url") ?? string.Empty;
+
+				tracks.Add(new StreamingTrackInfo
+				{
+					Id = ComputeDeterministicId(!string.IsNullOrWhiteSpace(trackId) ? trackId : $"{trackName}|{artist}"),
+					ExternalId = trackId,
+					Title = trackName,
+					Artist = artist,
+					Album = albumName,
+					StreamUrl = previewUrl,
+					CoverUrl = trackCover,
+					Duration = TimeSpan.FromMilliseconds(durationMs),
+					Quality = string.IsNullOrWhiteSpace(previewUrl) ? "Spotify 歌单曲目" : "Spotify 试听流",
+					Source = "Spotify"
+				});
+			}
+		}
+
+		var playlistInfo = new StreamingTrackInfo
+		{
+			Id = ComputeDeterministicId(extId),
+			ExternalId = extId,
+			IsUserCreatedPlaylist = isOwn,
+			Title = name,
+			Artist = $"创建者: {ownerName}",
+			Album = $"包含 {tracks.Count} 首歌曲",
+			StreamUrl = playlistUrl,
+			CoverUrl = cover,
+			Duration = TimeSpan.Zero,
+			Quality = isOwn ? "Spotify 自建歌单" : "Spotify 精选歌单",
+			Source = "Spotify"
+		};
+
+		return (playlistInfo, tracks);
+	}
+
+	private static List<StreamingTrackInfo> ParseNeteaseSongsArray(JsonElement songsElem, string platform, string? fallbackAlbum, string? fallbackCover, string qualitySuffix)
+	{
+		var tracks = new List<StreamingTrackInfo>();
+		if (songsElem.ValueKind != JsonValueKind.Array) return tracks;
+
+		foreach (var song in songsElem.EnumerateArray())
+		{
+			if (song.ValueKind != JsonValueKind.Object) continue;
+			long songId = TryReadInt64(song, "id");
 			if (songId <= 0) continue;
 
-			string name = song.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知曲目" : "未知曲目";
+			string name = TryReadString(song, "name") ?? "未知曲目";
 			string artist = "未知艺术家";
 			var arElem = song.TryGetProperty("ar", out var arProp) && arProp.ValueKind == JsonValueKind.Array ? arProp :
 				(song.TryGetProperty("artists", out var artsProp) && artsProp.ValueKind == JsonValueKind.Array ? artsProp : default);
@@ -1261,36 +2208,30 @@ public class StreamingService
 				var aList = new List<string>();
 				foreach (var ar in arElem.EnumerateArray())
 				{
-					if (ar.TryGetProperty("name", out var an))
-					{
-						string? s = an.GetString();
-						if (!string.IsNullOrEmpty(s)) aList.Add(s);
-					}
+					if (ar.ValueKind != JsonValueKind.Object) continue;
+					string? s = TryReadString(ar, "name");
+					if (!string.IsNullOrEmpty(s)) aList.Add(s);
 				}
 				if (aList.Count > 0) artist = string.Join(" , ", aList);
 			}
 
-			string albumName = playlistItem?.Title ?? "未知专辑";
+			string albumName = fallbackAlbum ?? "未知专辑";
 			string? picUrl = fallbackCover;
 			var alElem = song.TryGetProperty("al", out var alProp) && alProp.ValueKind == JsonValueKind.Object ? alProp :
 				(song.TryGetProperty("album", out var aProp) && aProp.ValueKind == JsonValueKind.Object ? aProp : default);
 			if (alElem.ValueKind == JsonValueKind.Object)
 			{
-				if (alElem.TryGetProperty("name", out var anProp)) albumName = anProp.GetString() ?? albumName;
-				if (alElem.TryGetProperty("picUrl", out var pProp))
-				{
-					string? p = pProp.GetString();
-					if (!string.IsNullOrWhiteSpace(p)) picUrl = p;
-				}
+				albumName = TryReadString(alElem, "name") ?? albumName;
+				string? p = TryReadString(alElem, "picUrl");
+				if (!string.IsNullOrWhiteSpace(p)) picUrl = p;
 			}
 			if (!string.IsNullOrWhiteSpace(picUrl) && picUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 			{
 				picUrl = "https://" + picUrl[7..];
 			}
 
-			int durationMs = 0;
-			if (song.TryGetProperty("dt", out var dtProp)) durationMs = dtProp.GetInt32();
-			else if (song.TryGetProperty("duration", out var durProp)) durationMs = durProp.GetInt32();
+			int durationMs = TryReadInt32(song, "dt");
+			if (durationMs <= 0) durationMs = TryReadInt32(song, "duration");
 
 			tracks.Add(new StreamingTrackInfo
 			{
@@ -1301,12 +2242,42 @@ public class StreamingService
 				StreamUrl = $"http://music.163.com/song/media/outer/url?id={songId}.mp3",
 				CoverUrl = picUrl,
 				Duration = TimeSpan.FromMilliseconds(durationMs),
-				Quality = $"{platform} 歌单曲目 / 无损 FLAC",
+				Quality = $"{platform} {qualitySuffix}",
 				Source = platform
 			});
 		}
 
 		return tracks;
+	}
+
+	/// <summary>
+	/// 解析网易云音乐歌单详情 JSON (/api/v6/playlist/detail) 中的完整曲目列表
+	/// </summary>
+	public static List<StreamingTrackInfo> ParseNeteasePlaylistTracksJson(string json, StreamingTrackInfo? playlistItem = null)
+	{
+		var tracks = new List<StreamingTrackInfo>();
+		if (string.IsNullOrWhiteSpace(json)) return tracks;
+
+		using var doc = JsonDocument.Parse(json);
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("playlist", out var plElem) ||
+			plElem.ValueKind != JsonValueKind.Object ||
+			!plElem.TryGetProperty("tracks", out var tracksElem) ||
+			tracksElem.ValueKind != JsonValueKind.Array)
+		{
+			return tracks;
+		}
+
+		string fallbackCover = playlistItem?.CoverUrl ?? string.Empty;
+		string? c = TryReadString(plElem, "coverImgUrl");
+		if (!string.IsNullOrWhiteSpace(c)) fallbackCover = c;
+		if (!string.IsNullOrWhiteSpace(fallbackCover) && fallbackCover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+		{
+			fallbackCover = "https://" + fallbackCover[7..];
+		}
+
+		string platform = string.IsNullOrWhiteSpace(playlistItem?.Source) ? "网易云音乐" : playlistItem.Source;
+		return ParseNeteaseSongsArray(tracksElem, platform, playlistItem?.Title, fallbackCover, "歌单曲目 / 无损 FLAC");
 	}
 
 	/// <summary>
@@ -1318,7 +2289,8 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return tracks;
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("cdlist", out var cdList) ||
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("cdlist", out var cdList) ||
 			cdList.ValueKind != JsonValueKind.Array ||
 			cdList.GetArrayLength() == 0)
 		{
@@ -1326,22 +2298,25 @@ public class StreamingService
 		}
 
 		var cd0 = cdList[0];
-		if (!cd0.TryGetProperty("songlist", out var songsElem) || songsElem.ValueKind != JsonValueKind.Array)
+		if (cd0.ValueKind != JsonValueKind.Object ||
+			!cd0.TryGetProperty("songlist", out var songsElem) ||
+			songsElem.ValueKind != JsonValueKind.Array)
 		{
 			return tracks;
 		}
 
 		foreach (var item in songsElem.EnumerateArray())
 		{
-			long songId = item.TryGetProperty("songid", out var idProp) ? idProp.GetInt64() : 0;
-			string songmid = item.TryGetProperty("songmid", out var smProp) ? smProp.GetString() ?? "" : "";
-			if (songId <= 0 && !string.IsNullOrEmpty(songmid)) songId = Math.Abs(songmid.GetHashCode());
+			if (item.ValueKind != JsonValueKind.Object) continue;
+			long songId = TryReadInt64(item, "songid");
+			string songmid = TryReadString(item, "songmid") ?? "";
+			if (songId <= 0 && !string.IsNullOrEmpty(songmid)) songId = ComputeDeterministicId(songmid);
 			if (songId <= 0) continue;
 
-			string songName = item.TryGetProperty("songname", out var snProp) ? snProp.GetString() ?? "未知曲目" : "未知曲目";
-			string albumName = item.TryGetProperty("albumname", out var anProp) ? anProp.GetString() ?? "未知专辑" : "未知专辑";
-			string albummid = item.TryGetProperty("albummid", out var amProp) ? amProp.GetString() ?? "" : "";
-			int durationSec = item.TryGetProperty("interval", out var durProp) ? durProp.GetInt32() : 0;
+			string songName = TryReadString(item, "songname") ?? "未知曲目";
+			string albumName = TryReadString(item, "albumname") ?? "未知专辑";
+			string albummid = TryReadString(item, "albummid") ?? "";
+			int durationSec = TryReadInt32(item, "interval");
 
 			string artist = "未知艺术家";
 			if (item.TryGetProperty("singer", out var singerElem) && singerElem.ValueKind == JsonValueKind.Array)
@@ -1349,11 +2324,9 @@ public class StreamingService
 				var sList = new List<string>();
 				foreach (var s in singerElem.EnumerateArray())
 				{
-					if (s.TryGetProperty("name", out var sName))
-					{
-						string? str = sName.GetString();
-						if (!string.IsNullOrEmpty(str)) sList.Add(str);
-					}
+					if (s.ValueKind != JsonValueKind.Object) continue;
+					string? str = TryReadString(s, "name");
+					if (!string.IsNullOrEmpty(str)) sList.Add(str);
 				}
 				if (sList.Count > 0) artist = string.Join(" , ", sList);
 			}
@@ -1365,10 +2338,11 @@ public class StreamingService
 			tracks.Add(new StreamingTrackInfo
 			{
 				Id = songId,
+				SongMid = string.IsNullOrWhiteSpace(songmid) ? null : songmid,
 				Title = songName,
 				Artist = artist,
 				Album = albumName,
-				StreamUrl = $"http://music.163.com/song/media/outer/url?id={songId}.mp3",
+				StreamUrl = string.Empty,
 				CoverUrl = coverUrl,
 				Duration = TimeSpan.FromSeconds(durationSec),
 				Quality = "QQ 音乐 歌单曲目 / 无损 FLAC",
@@ -1433,7 +2407,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("https://y.qq.com/");
 				if (CurrentQQAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentQQAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentQQAccount.Cookie);
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1461,7 +2435,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("http://music.163.com/");
 				if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+					TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1487,7 +2461,7 @@ public class StreamingService
 					req.Headers.Referrer = new Uri("http://music.163.com/");
 					if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
 					{
-						req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+						TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
 					}
 					using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 					cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1544,7 +2518,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("https://y.qq.com/");
 				if (CurrentQQAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentQQAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentQQAccount.Cookie);
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1572,7 +2546,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("http://music.163.com/");
 				if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+					TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1602,6 +2576,7 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return (tracks, false);
 
 		using var doc = JsonDocument.Parse(json);
+		if (doc.RootElement.ValueKind != JsonValueKind.Object) return (tracks, false);
 		JsonElement songsElem = default;
 		if (doc.RootElement.TryGetProperty("songs", out var s1) && s1.ValueKind == JsonValueKind.Array)
 		{
@@ -1621,10 +2596,11 @@ public class StreamingService
 
 		foreach (var song in songsElem.EnumerateArray())
 		{
-			long songId = song.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+			if (song.ValueKind != JsonValueKind.Object) continue;
+			long songId = TryReadInt64(song, "id");
 			if (songId <= 0) continue;
 
-			string name = song.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知曲目" : "未知曲目";
+			string name = TryReadString(song, "name") ?? "未知曲目";
 			string artist = fallbackArtist;
 			var arElem = song.TryGetProperty("ar", out var arProp) && arProp.ValueKind == JsonValueKind.Array ? arProp :
 				(song.TryGetProperty("artists", out var artsProp) && artsProp.ValueKind == JsonValueKind.Array ? artsProp : default);
@@ -1633,11 +2609,9 @@ public class StreamingService
 				var aList = new List<string>();
 				foreach (var ar in arElem.EnumerateArray())
 				{
-					if (ar.TryGetProperty("name", out var an))
-					{
-						string? s = an.GetString();
-						if (!string.IsNullOrEmpty(s)) aList.Add(s);
-					}
+					if (ar.ValueKind != JsonValueKind.Object) continue;
+					string? s = TryReadString(ar, "name");
+					if (!string.IsNullOrEmpty(s)) aList.Add(s);
 				}
 				if (aList.Count > 0) artist = string.Join(" , ", aList);
 			}
@@ -1648,21 +2622,17 @@ public class StreamingService
 				(song.TryGetProperty("album", out var aProp) && aProp.ValueKind == JsonValueKind.Object ? aProp : default);
 			if (albElem.ValueKind == JsonValueKind.Object)
 			{
-				if (albElem.TryGetProperty("name", out var anProp)) albumName = anProp.GetString() ?? albumName;
-				if (albElem.TryGetProperty("picUrl", out var pProp))
-				{
-					string? p = pProp.GetString();
-					if (!string.IsNullOrWhiteSpace(p)) picUrl = p;
-				}
+				albumName = TryReadString(albElem, "name") ?? albumName;
+				string? p = TryReadString(albElem, "picUrl");
+				if (!string.IsNullOrWhiteSpace(p)) picUrl = p;
 			}
 			if (!string.IsNullOrWhiteSpace(picUrl) && picUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 			{
 				picUrl = "https://" + picUrl[7..];
 			}
 
-			int durationMs = 0;
-			if (song.TryGetProperty("dt", out var dtProp)) durationMs = dtProp.GetInt32();
-			else if (song.TryGetProperty("duration", out var durProp)) durationMs = durProp.GetInt32();
+			int durationMs = TryReadInt32(song, "dt");
+			if (durationMs <= 0) durationMs = TryReadInt32(song, "duration");
 
 			tracks.Add(new StreamingTrackInfo
 			{
@@ -1690,7 +2660,8 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return (albums, false);
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("hotAlbums", out var albElem) || albElem.ValueKind != JsonValueKind.Array)
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("hotAlbums", out var albElem) || albElem.ValueKind != JsonValueKind.Array)
 		{
 			return (albums, false);
 		}
@@ -1703,34 +2674,25 @@ public class StreamingService
 
 		foreach (var alb in albElem.EnumerateArray())
 		{
-			long albId = alb.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+			if (alb.ValueKind != JsonValueKind.Object) continue;
+			long albId = TryReadInt64(alb, "id");
 			if (albId <= 0) continue;
 
-			string name = alb.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知专辑" : "未知专辑";
+			string name = TryReadString(alb, "name") ?? "未知专辑";
 			string artist = fallbackArtist;
-			if (alb.TryGetProperty("artist", out var artObj) && artObj.TryGetProperty("name", out var aProp))
+			if (alb.TryGetProperty("artist", out var artObj) && artObj.ValueKind == JsonValueKind.Object)
 			{
-				string? a = aProp.GetString();
+				string? a = TryReadString(artObj, "name");
 				if (!string.IsNullOrWhiteSpace(a)) artist = a;
 			}
 
-			string? picUrl = artistItem?.CoverUrl;
-			if (alb.TryGetProperty("picUrl", out var pProp))
-			{
-				string? p = pProp.GetString();
-				if (!string.IsNullOrWhiteSpace(p)) picUrl = p;
-			}
-			else if (alb.TryGetProperty("blurPicUrl", out var bpProp))
-			{
-				string? p = bpProp.GetString();
-				if (!string.IsNullOrWhiteSpace(p)) picUrl = p;
-			}
+			string? picUrl = TryReadString(alb, "picUrl") ?? TryReadString(alb, "blurPicUrl") ?? artistItem?.CoverUrl;
 			if (!string.IsNullOrWhiteSpace(picUrl) && picUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 			{
 				picUrl = "https://" + picUrl[7..];
 			}
 
-			int size = alb.TryGetProperty("size", out var szProp) ? szProp.GetInt32() : 0;
+			int size = TryReadInt32(alb, "size");
 			albums.Add(new StreamingTrackInfo
 			{
 				Id = albId,
@@ -1757,28 +2719,31 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return (tracks, false);
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+			dataElem.ValueKind != JsonValueKind.Object ||
 			!dataElem.TryGetProperty("list", out var listElem) ||
 			listElem.ValueKind != JsonValueKind.Array)
 		{
 			return (tracks, false);
 		}
 
-		int total = dataElem.TryGetProperty("total", out var totProp) ? totProp.GetInt32() : 0;
+		int total = TryReadInt32(dataElem, "total");
 		string fallbackArtist = artistItem?.Title ?? "未知艺术家";
 
 		foreach (var item in listElem.EnumerateArray())
 		{
+			if (item.ValueKind != JsonValueKind.Object) continue;
 			var md = item.TryGetProperty("musicData", out var mdProp) && mdProp.ValueKind == JsonValueKind.Object ? mdProp : item;
-			long songId = md.TryGetProperty("songid", out var idProp) ? idProp.GetInt64() : 0;
-			string songmid = md.TryGetProperty("songmid", out var smProp) ? smProp.GetString() ?? "" : "";
-			if (songId <= 0 && !string.IsNullOrEmpty(songmid)) songId = Math.Abs(songmid.GetHashCode());
+			long songId = TryReadInt64(md, "songid");
+			string songmid = TryReadString(md, "songmid") ?? "";
+			if (songId <= 0 && !string.IsNullOrEmpty(songmid)) songId = ComputeDeterministicId(songmid);
 			if (songId <= 0) continue;
 
-			string songName = md.TryGetProperty("songname", out var snProp) ? snProp.GetString() ?? "未知曲目" : "未知曲目";
-			string albumName = md.TryGetProperty("albumname", out var anProp) ? anProp.GetString() ?? "未知专辑" : "未知专辑";
-			string albummid = md.TryGetProperty("albummid", out var amProp) ? amProp.GetString() ?? "" : "";
-			int durationSec = md.TryGetProperty("interval", out var durProp) ? durProp.GetInt32() : 0;
+			string songName = TryReadString(md, "songname") ?? "未知曲目";
+			string albumName = TryReadString(md, "albumname") ?? "未知专辑";
+			string albummid = TryReadString(md, "albummid") ?? "";
+			int durationSec = TryReadInt32(md, "interval");
 
 			string artist = fallbackArtist;
 			if (md.TryGetProperty("singer", out var singerElem) && singerElem.ValueKind == JsonValueKind.Array)
@@ -1786,11 +2751,9 @@ public class StreamingService
 				var sList = new List<string>();
 				foreach (var s in singerElem.EnumerateArray())
 				{
-					if (s.TryGetProperty("name", out var sName))
-					{
-						string? str = sName.GetString();
-						if (!string.IsNullOrEmpty(str)) sList.Add(str);
-					}
+					if (s.ValueKind != JsonValueKind.Object) continue;
+					string? str = TryReadString(s, "name");
+					if (!string.IsNullOrEmpty(str)) sList.Add(str);
 				}
 				if (sList.Count > 0) artist = string.Join(" , ", sList);
 			}
@@ -1802,10 +2765,11 @@ public class StreamingService
 			tracks.Add(new StreamingTrackInfo
 			{
 				Id = songId,
+				SongMid = string.IsNullOrWhiteSpace(songmid) ? null : songmid,
 				Title = songName,
 				Artist = artist,
 				Album = albumName,
-				StreamUrl = $"http://music.163.com/song/media/outer/url?id={songId}.mp3",
+				StreamUrl = string.Empty,
 				CoverUrl = coverUrl,
 				Duration = TimeSpan.FromSeconds(durationSec),
 				Quality = "QQ 音乐 艺人曲目 / 无损 FLAC",
@@ -1826,29 +2790,29 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return (albums, false);
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+			dataElem.ValueKind != JsonValueKind.Object ||
 			!dataElem.TryGetProperty("list", out var listElem) ||
 			listElem.ValueKind != JsonValueKind.Array)
 		{
 			return (albums, false);
 		}
 
-		int total = dataElem.TryGetProperty("total", out var totProp) ? totProp.GetInt32() : 0;
+		int total = TryReadInt32(dataElem, "total");
 		string fallbackArtist = artistItem?.Title ?? "未知艺人";
 
 		foreach (var item in listElem.EnumerateArray())
 		{
-			long albId = item.TryGetProperty("albumID", out var idProp) ? idProp.GetInt64()
-				: (item.TryGetProperty("albumid", out var idProp2) ? idProp2.GetInt64() : 0);
-			string albMid = item.TryGetProperty("albumMID", out var midProp) ? midProp.GetString() ?? ""
-				: (item.TryGetProperty("albummid", out var midProp2) ? midProp2.GetString() ?? "" : "");
-			if (albId <= 0 && !string.IsNullOrEmpty(albMid)) albId = Math.Abs(albMid.GetHashCode());
+			if (item.ValueKind != JsonValueKind.Object) continue;
+			long albId = TryReadInt64(item, "albumID");
+			if (albId <= 0) albId = TryReadInt64(item, "albumid");
+			string albMid = TryReadString(item, "albumMID") ?? TryReadString(item, "albummid") ?? "";
+			if (albId <= 0 && !string.IsNullOrEmpty(albMid)) albId = ComputeDeterministicId(albMid);
 			if (albId <= 0) continue;
 
-			string albName = item.TryGetProperty("albumName", out var anProp) ? anProp.GetString() ?? "未知专辑"
-				: (item.TryGetProperty("albumname", out var anProp2) ? anProp2.GetString() ?? "未知专辑" : "未知专辑");
-			string artist = item.TryGetProperty("singerName", out var snProp) ? snProp.GetString() ?? fallbackArtist
-				: (item.TryGetProperty("singername", out var snProp2) ? snProp2.GetString() ?? fallbackArtist : fallbackArtist);
+			string albName = TryReadString(item, "albumName") ?? TryReadString(item, "albumname") ?? "未知专辑";
+			string artist = TryReadString(item, "singerName") ?? TryReadString(item, "singername") ?? fallbackArtist;
 
 			string? coverUrl = !string.IsNullOrEmpty(albMid)
 				? $"https://y.qq.com/music/photo_new/T002R300x300M000{albMid}.jpg"
@@ -1923,7 +2887,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("https://y.qq.com/");
 				if (CurrentQQAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentQQAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentQQAccount.Cookie);
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1951,7 +2915,7 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("http://music.163.com/");
 				if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+					TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
 				}
 				using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 				cts.CancelAfter(TimeSpan.FromSeconds(8));
@@ -1981,23 +2945,18 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return tracks;
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("album", out var albElem) ||
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("album", out var albElem) ||
+			albElem.ValueKind != JsonValueKind.Object ||
 			!albElem.TryGetProperty("songs", out var songsElem) ||
 			songsElem.ValueKind != JsonValueKind.Array)
 		{
 			return tracks;
 		}
 
-		string albumName = albElem.TryGetProperty("name", out var albNameProp)
-			? (albNameProp.GetString() ?? albumItem?.Title ?? "未知专辑")
-			: (albumItem?.Title ?? "未知专辑");
+		string albumName = TryReadString(albElem, "name") ?? albumItem?.Title ?? "未知专辑";
 
-		string? albumPicUrl = albumItem?.CoverUrl;
-		if (albElem.TryGetProperty("picUrl", out var pProp))
-		{
-			string? p = pProp.GetString();
-			if (!string.IsNullOrWhiteSpace(p)) albumPicUrl = p;
-		}
+		string? albumPicUrl = TryReadString(albElem, "picUrl") ?? albumItem?.CoverUrl;
 		if (!string.IsNullOrWhiteSpace(albumPicUrl) && albumPicUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 		{
 			albumPicUrl = "https://" + albumPicUrl[7..];
@@ -2007,10 +2966,11 @@ public class StreamingService
 
 		foreach (var song in songsElem.EnumerateArray())
 		{
-			long songId = song.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+			if (song.ValueKind != JsonValueKind.Object) continue;
+			long songId = TryReadInt64(song, "id");
 			if (songId <= 0) continue;
 
-			string name = song.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知曲目" : "未知曲目";
+			string name = TryReadString(song, "name") ?? "未知曲目";
 			string artist = albumItem?.Artist ?? "未知艺术家";
 
 			var arElem = song.TryGetProperty("ar", out var arProp) && arProp.ValueKind == JsonValueKind.Array ? arProp :
@@ -2020,18 +2980,15 @@ public class StreamingService
 				var aList = new List<string>();
 				foreach (var ar in arElem.EnumerateArray())
 				{
-					if (ar.TryGetProperty("name", out var an))
-					{
-						string? s = an.GetString();
-						if (!string.IsNullOrEmpty(s)) aList.Add(s);
-					}
+					if (ar.ValueKind != JsonValueKind.Object) continue;
+					string? s = TryReadString(ar, "name");
+					if (!string.IsNullOrEmpty(s)) aList.Add(s);
 				}
 				if (aList.Count > 0) artist = string.Join(" , ", aList);
 			}
 
-			int durationMs = 0;
-			if (song.TryGetProperty("dt", out var dtProp)) durationMs = dtProp.GetInt32();
-			else if (song.TryGetProperty("duration", out var durProp)) durationMs = durProp.GetInt32();
+			int durationMs = TryReadInt32(song, "dt");
+			if (durationMs <= 0) durationMs = TryReadInt32(song, "duration");
 
 			tracks.Add(new StreamingTrackInfo
 			{
@@ -2059,30 +3016,31 @@ public class StreamingService
 		if (string.IsNullOrWhiteSpace(json)) return tracks;
 
 		using var doc = JsonDocument.Parse(json);
-		if (!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+		if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+			!doc.RootElement.TryGetProperty("data", out var dataElem) ||
+			dataElem.ValueKind != JsonValueKind.Object ||
 			!dataElem.TryGetProperty("list", out var listElem) ||
 			listElem.ValueKind != JsonValueKind.Array)
 		{
 			return tracks;
 		}
 
-		string albumName = dataElem.TryGetProperty("name", out var anProp)
-			? (anProp.GetString() ?? albumItem?.Title ?? "未知专辑")
-			: (albumItem?.Title ?? "未知专辑");
-		string albummid = dataElem.TryGetProperty("mid", out var midProp) ? midProp.GetString() ?? "" : "";
+		string albumName = TryReadString(dataElem, "name") ?? albumItem?.Title ?? "未知专辑";
+		string albummid = TryReadString(dataElem, "mid") ?? "";
 		string? coverUrl = !string.IsNullOrEmpty(albummid)
 			? $"https://y.qq.com/music/photo_new/T002R300x300M000{albummid}.jpg"
 			: albumItem?.CoverUrl;
 
 		foreach (var item in listElem.EnumerateArray())
 		{
-			long songId = item.TryGetProperty("songid", out var idProp) ? idProp.GetInt64() : 0;
-			string songmid = item.TryGetProperty("songmid", out var smProp) ? smProp.GetString() ?? "" : "";
-			if (songId <= 0 && !string.IsNullOrEmpty(songmid)) songId = Math.Abs(songmid.GetHashCode());
+			if (item.ValueKind != JsonValueKind.Object) continue;
+			long songId = TryReadInt64(item, "songid");
+			string songmid = TryReadString(item, "songmid") ?? "";
+			if (songId <= 0 && !string.IsNullOrEmpty(songmid)) songId = ComputeDeterministicId(songmid);
 			if (songId <= 0) continue;
 
-			string songName = item.TryGetProperty("songname", out var snProp) ? snProp.GetString() ?? "未知曲目" : "未知曲目";
-			int durationSec = item.TryGetProperty("interval", out var durProp) ? durProp.GetInt32() : 0;
+			string songName = TryReadString(item, "songname") ?? "未知曲目";
+			int durationSec = TryReadInt32(item, "interval");
 
 			string artist = albumItem?.Artist ?? "未知艺术家";
 			if (item.TryGetProperty("singer", out var singerElem) && singerElem.ValueKind == JsonValueKind.Array)
@@ -2090,11 +3048,9 @@ public class StreamingService
 				var sList = new List<string>();
 				foreach (var s in singerElem.EnumerateArray())
 				{
-					if (s.TryGetProperty("name", out var sName))
-					{
-						string? str = sName.GetString();
-						if (!string.IsNullOrEmpty(str)) sList.Add(str);
-					}
+					if (s.ValueKind != JsonValueKind.Object) continue;
+					string? str = TryReadString(s, "name");
+					if (!string.IsNullOrEmpty(str)) sList.Add(str);
 				}
 				if (sList.Count > 0) artist = string.Join(" , ", sList);
 			}
@@ -2102,10 +3058,11 @@ public class StreamingService
 			tracks.Add(new StreamingTrackInfo
 			{
 				Id = songId,
+				SongMid = string.IsNullOrWhiteSpace(songmid) ? null : songmid,
 				Title = songName,
 				Artist = artist,
 				Album = albumName,
-				StreamUrl = $"http://music.163.com/song/media/outer/url?id={songId}.mp3",
+				StreamUrl = string.Empty,
 				CoverUrl = coverUrl,
 				Duration = TimeSpan.FromSeconds(durationSec),
 				Quality = "QQ 音乐 专辑曲目 / 无损 FLAC",
@@ -2141,16 +3098,18 @@ public class StreamingService
 					{
 						string json = await resp.Content.ReadAsStringAsync(cts.Token);
 						using var doc = JsonDocument.Parse(json);
-						if (doc.RootElement.TryGetProperty("album", out var albElem) &&
-						    albElem.TryGetProperty("songs", out var songsElem) &&
-						    songsElem.ValueKind == JsonValueKind.Array &&
-						    songsElem.GetArrayLength() > 0)
+						if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+							doc.RootElement.TryGetProperty("album", out var albElem) &&
+							albElem.ValueKind == JsonValueKind.Object &&
+							albElem.TryGetProperty("songs", out var songsElem) &&
+							songsElem.ValueKind == JsonValueKind.Array &&
+							songsElem.GetArrayLength() > 0)
 						{
 							var firstSong = songsElem[0];
-							long songId = firstSong.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+							long songId = TryReadInt64(firstSong, "id");
 							if (songId > 0)
 							{
-								string name = firstSong.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知曲目" : "未知曲目";
+								string name = TryReadString(firstSong, "name") ?? "未知曲目";
 								string artist = collectionItem.Artist;
 								var arElem = firstSong.TryGetProperty("ar", out var arProp) && arProp.ValueKind == JsonValueKind.Array ? arProp :
 									(firstSong.TryGetProperty("artists", out var artsProp) && artsProp.ValueKind == JsonValueKind.Array ? artsProp : default);
@@ -2159,22 +3118,18 @@ public class StreamingService
 									var aList = new List<string>();
 									foreach (var ar in arElem.EnumerateArray())
 									{
-										if (ar.TryGetProperty("name", out var an))
-										{
-											string? s = an.GetString();
-											if (!string.IsNullOrEmpty(s)) aList.Add(s);
-										}
+										if (ar.ValueKind != JsonValueKind.Object) continue;
+										string? s = TryReadString(ar, "name");
+										if (!string.IsNullOrEmpty(s)) aList.Add(s);
 									}
 									if (aList.Count > 0) artist = string.Join(" , ", aList);
 								}
 
 								string albumName = collectionItem.Title;
-								string? picUrl = collectionItem.CoverUrl;
-								if (albElem.TryGetProperty("picUrl", out var pProp)) picUrl = pProp.GetString() ?? picUrl;
+								string? picUrl = TryReadString(albElem, "picUrl") ?? collectionItem.CoverUrl;
 
-								int durationMs = 0;
-								if (firstSong.TryGetProperty("dt", out var dtProp)) durationMs = dtProp.GetInt32();
-								else if (firstSong.TryGetProperty("duration", out var durProp)) durationMs = durProp.GetInt32();
+								int durationMs = TryReadInt32(firstSong, "dt");
+								if (durationMs <= 0) durationMs = TryReadInt32(firstSong, "duration");
 
 								string realUrl = await ResolvePlayUrlAsync(songId, platform);
 
@@ -2214,24 +3169,24 @@ public class StreamingService
 					{
 						string json = await resp.Content.ReadAsStringAsync(cts.Token);
 						using var doc = JsonDocument.Parse(json);
-						if (doc.RootElement.TryGetProperty("hotSongs", out var songsElem) &&
-						    songsElem.ValueKind == JsonValueKind.Array &&
-						    songsElem.GetArrayLength() > 0)
+						if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+							doc.RootElement.TryGetProperty("hotSongs", out var songsElem) &&
+							songsElem.ValueKind == JsonValueKind.Array &&
+							songsElem.GetArrayLength() > 0)
 						{
 							var firstSong = songsElem[0];
-							long songId = firstSong.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+							long songId = TryReadInt64(firstSong, "id");
 							if (songId > 0)
 							{
-								string name = firstSong.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知曲目" : "未知曲目";
+								string name = TryReadString(firstSong, "name") ?? "未知曲目";
 								string albumName = "艺人精选";
-								if (firstSong.TryGetProperty("al", out var alElem) && alElem.TryGetProperty("name", out var alNameProp))
+								if (firstSong.TryGetProperty("al", out var alElem) && alElem.ValueKind == JsonValueKind.Object)
 								{
-									albumName = alNameProp.GetString() ?? albumName;
+									albumName = TryReadString(alElem, "name") ?? albumName;
 								}
 								string? picUrl = collectionItem.CoverUrl;
 
-								int durationMs = 0;
-								if (firstSong.TryGetProperty("dt", out var dtProp)) durationMs = dtProp.GetInt32();
+								int durationMs = TryReadInt32(firstSong, "dt");
 
 								string realUrl = await ResolvePlayUrlAsync(songId, platform);
 
@@ -2271,16 +3226,18 @@ public class StreamingService
 					{
 						string json = await resp.Content.ReadAsStringAsync(cts.Token);
 						using var doc = JsonDocument.Parse(json);
-						if (doc.RootElement.TryGetProperty("playlist", out var plElem) &&
-						    plElem.TryGetProperty("tracks", out var tracksElem) &&
-						    tracksElem.ValueKind == JsonValueKind.Array &&
-						    tracksElem.GetArrayLength() > 0)
+						if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+							doc.RootElement.TryGetProperty("playlist", out var plElem) &&
+							plElem.ValueKind == JsonValueKind.Object &&
+							plElem.TryGetProperty("tracks", out var tracksElem) &&
+							tracksElem.ValueKind == JsonValueKind.Array &&
+							tracksElem.GetArrayLength() > 0)
 						{
 							var firstSong = tracksElem[0];
-							long songId = firstSong.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
+							long songId = TryReadInt64(firstSong, "id");
 							if (songId > 0)
 							{
-								string name = firstSong.TryGetProperty("name", out var nProp) ? nProp.GetString() ?? "未知曲目" : "未知曲目";
+								string name = TryReadString(firstSong, "name") ?? "未知曲目";
 								string artist = collectionItem.Artist;
 								var arElem = firstSong.TryGetProperty("ar", out var arProp) && arProp.ValueKind == JsonValueKind.Array ? arProp : default;
 								if (arElem.ValueKind == JsonValueKind.Array)
@@ -2288,11 +3245,9 @@ public class StreamingService
 									var aList = new List<string>();
 									foreach (var ar in arElem.EnumerateArray())
 									{
-										if (ar.TryGetProperty("name", out var an))
-										{
-											string? s = an.GetString();
-											if (!string.IsNullOrEmpty(s)) aList.Add(s);
-										}
+										if (ar.ValueKind != JsonValueKind.Object) continue;
+										string? s = TryReadString(ar, "name");
+										if (!string.IsNullOrEmpty(s)) aList.Add(s);
 									}
 									if (aList.Count > 0) artist = string.Join(" , ", aList);
 								}
@@ -2300,8 +3255,7 @@ public class StreamingService
 								string albumName = collectionItem.Title;
 								string? picUrl = collectionItem.CoverUrl;
 
-								int durationMs = 0;
-								if (firstSong.TryGetProperty("dt", out var dtProp)) durationMs = dtProp.GetInt32();
+								int durationMs = TryReadInt32(firstSong, "dt");
 
 								string realUrl = await ResolvePlayUrlAsync(songId, platform);
 
@@ -2396,259 +3350,301 @@ public class StreamingService
 				req.Headers.Referrer = new Uri("https://y.qq.com/");
 				if (CurrentQQAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentQQAccount.Cookie))
 				{
-					req.Headers.Add("Cookie", CurrentQQAccount.Cookie);
+					TrySetCookieHeader(req, CurrentQQAccount.Cookie);
 				}
 				using var resp = await _http.SendAsync(req);
 				if (resp.IsSuccessStatusCode)
 				{
 					string json = await resp.Content.ReadAsStringAsync();
 					using var doc = JsonDocument.Parse(json);
-					if (searchType == 1000 &&
-						doc.RootElement.TryGetProperty("data", out var plDataElem) &&
-						plDataElem.TryGetProperty("list", out var qqPlList) &&
-						qqPlList.ValueKind == JsonValueKind.Array)
+					if (doc.RootElement.ValueKind == JsonValueKind.Object)
 					{
-						foreach (var pl in qqPlList.EnumerateArray())
+						if (searchType == 1000 &&
+							doc.RootElement.TryGetProperty("data", out var plDataElem) &&
+							plDataElem.ValueKind == JsonValueKind.Object &&
+							plDataElem.TryGetProperty("list", out var qqPlList) &&
+							qqPlList.ValueKind == JsonValueKind.Array)
 						{
-							long dissid = pl.TryGetProperty("dissid", out var idProp)
-								? (idProp.ValueKind == JsonValueKind.Number ? idProp.GetInt64() : (long.TryParse(idProp.GetString(), out long parsedId) ? parsedId : 0))
-								: 0;
-							if (dissid <= 0) continue;
-							string name = pl.TryGetProperty("dissname", out var nProp) ? nProp.GetString() ?? "未知歌单" : "未知歌单";
-							string creator = "QQ 音乐";
-							if (pl.TryGetProperty("creator", out var crElem) && crElem.TryGetProperty("name", out var nickProp))
+							foreach (var pl in qqPlList.EnumerateArray())
 							{
-								creator = nickProp.GetString() ?? creator;
-							}
-							string? cover = pl.TryGetProperty("imgurl", out var imgProp) ? imgProp.GetString() : null;
-							if (!string.IsNullOrWhiteSpace(cover) && cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-							{
-								cover = "https://" + cover[7..];
-							}
-							int trackCount = pl.TryGetProperty("song_count", out var tcProp) ? tcProp.GetInt32() : 0;
+								if (pl.ValueKind != JsonValueKind.Object) continue;
+								long dissid = TryReadInt64(pl, "dissid");
+								if (dissid <= 0) continue;
+								string name = TryReadString(pl, "dissname") ?? "未知歌单";
+								string creator = "QQ 音乐";
+								if (pl.TryGetProperty("creator", out var crElem) && crElem.ValueKind == JsonValueKind.Object)
+								{
+									creator = TryReadString(crElem, "name") ?? creator;
+								}
+								string? cover = TryReadString(pl, "imgurl");
+								if (!string.IsNullOrWhiteSpace(cover) && cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+								{
+									cover = "https://" + cover[7..];
+								}
+								int trackCount = TryReadInt32(pl, "song_count");
 
-							results.Add(new StreamingTrackInfo
-							{
-								Id = dissid,
-								Title = name,
-								Artist = $"创建者: {creator}",
-								Album = $"包含 {trackCount} 首歌曲",
-								StreamUrl = $"https://y.qq.com/n/ryqq/playlist/{dissid}",
-								CoverUrl = cover,
-								Duration = TimeSpan.Zero,
-								Quality = "QQ 音乐 精选歌单",
-								Source = "QQ 音乐"
-							});
+								results.Add(new StreamingTrackInfo
+								{
+									Id = dissid,
+									ExternalId = dissid.ToString(),
+									Title = name,
+									Artist = $"创建者: {creator}",
+									Album = $"包含 {trackCount} 首歌曲",
+									StreamUrl = $"https://y.qq.com/n/ryqq/playlist/{dissid}",
+									CoverUrl = cover,
+									Duration = TimeSpan.Zero,
+									Quality = "QQ 音乐 精选歌单",
+									Source = "QQ 音乐"
+								});
+							}
 						}
-						if (results.Count > 0) return results;
-					}
-					if (searchType == 100 &&
-						doc.RootElement.TryGetProperty("data", out var artDataElem))
-					{
-						if (artDataElem.TryGetProperty("singer", out var artWrapElem) &&
-							artWrapElem.TryGetProperty("list", out var artListElem) &&
-							artListElem.ValueKind == JsonValueKind.Array)
+						else if (searchType == 100 &&
+							doc.RootElement.TryGetProperty("data", out var artDataElem) &&
+							artDataElem.ValueKind == JsonValueKind.Object)
 						{
-							foreach (var item in artListElem.EnumerateArray())
+							if (artDataElem.TryGetProperty("singer", out var artWrapElem) &&
+								artWrapElem.ValueKind == JsonValueKind.Object &&
+								artWrapElem.TryGetProperty("list", out var artListElem) &&
+								artListElem.ValueKind == JsonValueKind.Array)
 							{
-								long sId = item.TryGetProperty("singerID", out var idProp) ? idProp.GetInt64()
-									: (item.TryGetProperty("singerid", out var idProp2) ? idProp2.GetInt64() : 0);
-								string sMid = item.TryGetProperty("singerMID", out var midProp) ? midProp.GetString() ?? ""
-									: (item.TryGetProperty("singermid", out var midProp2) ? midProp2.GetString() ?? "" : "");
-								string sName = item.TryGetProperty("singerName", out var snProp) ? snProp.GetString() ?? "未知艺人"
-									: (item.TryGetProperty("singername", out var snProp2) ? snProp2.GetString() ?? "未知艺人" : "未知艺人");
-								string? picUrl = item.TryGetProperty("singerPic", out var picProp) ? picProp.GetString() : null;
+								foreach (var item in artListElem.EnumerateArray())
+								{
+									if (item.ValueKind != JsonValueKind.Object) continue;
+									long sId = TryReadInt64(item, "singerID");
+									if (sId <= 0) sId = TryReadInt64(item, "singerid");
+									string sMid = TryReadString(item, "singerMID") ?? TryReadString(item, "singermid") ?? "";
+									string sName = TryReadString(item, "singerName") ?? TryReadString(item, "singername") ?? "未知艺人";
+									string? picUrl = TryReadString(item, "singerPic");
+									if (string.IsNullOrWhiteSpace(picUrl) && !string.IsNullOrEmpty(sMid))
+									{
+										picUrl = $"https://y.qq.com/music/photo_new/T001R300x300M000{sMid}.jpg";
+									}
+									if (sId <= 0 && !string.IsNullOrEmpty(sMid)) sId = ComputeDeterministicId(sMid);
+
+									results.Add(new StreamingTrackInfo
+									{
+										Id = sId,
+										Title = sName,
+										Artist = "艺人",
+										Album = "热门单曲合集",
+										StreamUrl = !string.IsNullOrEmpty(sMid)
+											? $"https://y.qq.com/n/ryqq/singerDetail/{sMid}"
+											: $"https://y.qq.com/artist?id={sId}",
+										CoverUrl = picUrl,
+										Duration = TimeSpan.Zero,
+										Quality = "QQ 音乐 艺人精选",
+										Source = "QQ 音乐"
+									});
+								}
+							}
+							else if (artDataElem.TryGetProperty("zhida", out var zdElem) &&
+								zdElem.ValueKind == JsonValueKind.Object &&
+								zdElem.TryGetProperty("zhida_singer", out var zsElem) &&
+								zsElem.ValueKind == JsonValueKind.Object)
+							{
+								long sId = TryReadInt64(zsElem, "singerID");
+								string sMid = TryReadString(zsElem, "singerMID") ?? "";
+								string sName = TryReadString(zsElem, "singerName") ?? "未知艺人";
+								string? picUrl = TryReadString(zsElem, "singerPic");
 								if (string.IsNullOrWhiteSpace(picUrl) && !string.IsNullOrEmpty(sMid))
 								{
 									picUrl = $"https://y.qq.com/music/photo_new/T001R300x300M000{sMid}.jpg";
 								}
-								if (sId <= 0 && !string.IsNullOrEmpty(sMid)) sId = Math.Abs(sMid.GetHashCode());
-
-								results.Add(new StreamingTrackInfo
+								if (sId <= 0 && !string.IsNullOrEmpty(sMid)) sId = ComputeDeterministicId(sMid);
+								if (sId > 0)
 								{
-									Id = sId,
-									Title = sName,
-									Artist = "艺人",
-									Album = "热门单曲合集",
-									StreamUrl = !string.IsNullOrEmpty(sMid)
-										? $"https://y.qq.com/n/ryqq/singerDetail/{sMid}"
-										: $"https://y.qq.com/artist?id={sId}",
-									CoverUrl = picUrl,
-									Duration = TimeSpan.Zero,
-									Quality = "QQ 音乐 艺人精选",
-									Source = "QQ 音乐"
-								});
-							}
-						}
-						else if (artDataElem.TryGetProperty("zhida", out var zdElem) &&
-							zdElem.TryGetProperty("zhida_singer", out var zsElem) &&
-							zsElem.ValueKind == JsonValueKind.Object)
-						{
-							long sId = zsElem.TryGetProperty("singerID", out var idProp) ? idProp.GetInt64() : 0;
-							string sMid = zsElem.TryGetProperty("singerMID", out var midProp) ? midProp.GetString() ?? "" : "";
-							string sName = zsElem.TryGetProperty("singerName", out var snProp) ? snProp.GetString() ?? "未知艺人" : "未知艺人";
-							string? picUrl = zsElem.TryGetProperty("singerPic", out var picProp) ? picProp.GetString() : null;
-							if (string.IsNullOrWhiteSpace(picUrl) && !string.IsNullOrEmpty(sMid))
-							{
-								picUrl = $"https://y.qq.com/music/photo_new/T001R300x300M000{sMid}.jpg";
-							}
-							if (sId <= 0 && !string.IsNullOrEmpty(sMid)) sId = Math.Abs(sMid.GetHashCode());
-							if (sId > 0)
-							{
-								results.Add(new StreamingTrackInfo
-								{
-									Id = sId,
-									Title = sName,
-									Artist = "艺人",
-									Album = "热门单曲合集",
-									StreamUrl = !string.IsNullOrEmpty(sMid)
-										? $"https://y.qq.com/n/ryqq/singerDetail/{sMid}"
-										: $"https://y.qq.com/artist?id={sId}",
-									CoverUrl = picUrl,
-									Duration = TimeSpan.Zero,
-									Quality = "QQ 音乐 艺人精选",
-									Source = "QQ 音乐"
-								});
-							}
-						}
-						if (results.Count > 0) return results;
-					}
-					if (searchType == 10 &&
-						doc.RootElement.TryGetProperty("data", out var albDataElem) &&
-						albDataElem.TryGetProperty("album", out var albWrapElem) &&
-						albWrapElem.TryGetProperty("list", out var albListElem) &&
-						albListElem.ValueKind == JsonValueKind.Array)
-					{
-						foreach (var item in albListElem.EnumerateArray())
-						{
-							long albId = item.TryGetProperty("albumID", out var idProp) ? idProp.GetInt64()
-								: (item.TryGetProperty("albumid", out var idProp2) ? idProp2.GetInt64() : 0);
-							string albMid = item.TryGetProperty("albumMID", out var midProp) ? midProp.GetString() ?? ""
-								: (item.TryGetProperty("albummid", out var midProp2) ? midProp2.GetString() ?? "" : "");
-							string albName = item.TryGetProperty("albumName", out var anProp) ? anProp.GetString() ?? "未知专辑"
-								: (item.TryGetProperty("albumname", out var anProp2) ? anProp2.GetString() ?? "未知专辑" : "未知专辑");
-							string singerName = item.TryGetProperty("singerName", out var snProp) ? snProp.GetString() ?? "未知艺人"
-								: (item.TryGetProperty("singername", out var snProp2) ? snProp2.GetString() ?? "未知艺人" : "未知艺人");
-							string? coverUrl = item.TryGetProperty("albumPic", out var picProp) ? picProp.GetString() : null;
-							if (string.IsNullOrWhiteSpace(coverUrl) && !string.IsNullOrEmpty(albMid))
-							{
-								coverUrl = $"https://y.qq.com/music/photo_new/T002R300x300M000{albMid}.jpg";
-							}
-							if (albId <= 0 && !string.IsNullOrEmpty(albMid)) albId = Math.Abs(albMid.GetHashCode());
-
-							results.Add(new StreamingTrackInfo
-							{
-								Id = albId,
-								Title = albName,
-								Artist = singerName,
-								Album = "专辑集合",
-								StreamUrl = !string.IsNullOrEmpty(albMid)
-									? $"https://y.qq.com/n/ryqq/albumDetail/{albMid}"
-									: $"https://y.qq.com/album?id={albId}",
-								CoverUrl = coverUrl,
-								Duration = TimeSpan.Zero,
-								Quality = "QQ 音乐 原声专辑",
-								Source = "QQ 音乐"
-							});
-						}
-						if (results.Count > 0) return results;
-					}
-					else if (doc.RootElement.TryGetProperty("data", out var dElem) &&
-					    dElem.TryGetProperty("song", out var sElem) &&
-					    sElem.TryGetProperty("list", out var listElem) &&
-					    listElem.ValueKind == JsonValueKind.Array)
-					{
-						foreach (var item in listElem.EnumerateArray())
-						{
-							long songId = item.TryGetProperty("songid", out var idProp) ? idProp.GetInt64() : 0;
-							string songmid = item.TryGetProperty("songmid", out var midProp) ? midProp.GetString() ?? "" : "";
-							string songName = item.TryGetProperty("songname", out var snProp) ? snProp.GetString() ?? "未知曲目" : "未知曲目";
-							string albumName = item.TryGetProperty("albumname", out var anProp) ? anProp.GetString() ?? "未知专辑" : "未知专辑";
-							string albummid = item.TryGetProperty("albummid", out var amProp) ? amProp.GetString() ?? "" : "";
-							int durationSec = item.TryGetProperty("interval", out var durProp) ? durProp.GetInt32() : 0;
-
-							string artist = "未知艺术家";
-							if (item.TryGetProperty("singer", out var singerElem) && singerElem.ValueKind == JsonValueKind.Array)
-							{
-								var sList = new List<string>();
-								foreach (var s in singerElem.EnumerateArray())
-								{
-									if (s.TryGetProperty("name", out var sName))
+									results.Add(new StreamingTrackInfo
 									{
-										string? str = sName.GetString();
+										Id = sId,
+										Title = sName,
+										Artist = "艺人",
+										Album = "热门单曲合集",
+										StreamUrl = !string.IsNullOrEmpty(sMid)
+											? $"https://y.qq.com/n/ryqq/singerDetail/{sMid}"
+											: $"https://y.qq.com/artist?id={sId}",
+										CoverUrl = picUrl,
+										Duration = TimeSpan.Zero,
+										Quality = "QQ 音乐 艺人精选",
+										Source = "QQ 音乐"
+									});
+								}
+							}
+						}
+						else if (searchType == 10 &&
+							doc.RootElement.TryGetProperty("data", out var albDataElem) &&
+							albDataElem.ValueKind == JsonValueKind.Object &&
+							albDataElem.TryGetProperty("album", out var albWrapElem) &&
+							albWrapElem.ValueKind == JsonValueKind.Object &&
+							albWrapElem.TryGetProperty("list", out var albListElem) &&
+							albListElem.ValueKind == JsonValueKind.Array)
+						{
+							foreach (var item in albListElem.EnumerateArray())
+							{
+								if (item.ValueKind != JsonValueKind.Object) continue;
+								long albId = TryReadInt64(item, "albumID");
+								if (albId <= 0) albId = TryReadInt64(item, "albumid");
+								string albMid = TryReadString(item, "albumMID") ?? TryReadString(item, "albummid") ?? "";
+								string albName = TryReadString(item, "albumName") ?? TryReadString(item, "albumname") ?? "未知专辑";
+								string singerName = TryReadString(item, "singerName") ?? TryReadString(item, "singername") ?? "未知艺人";
+								string? coverUrl = TryReadString(item, "albumPic");
+								if (string.IsNullOrWhiteSpace(coverUrl) && !string.IsNullOrEmpty(albMid))
+								{
+									coverUrl = $"https://y.qq.com/music/photo_new/T002R300x300M000{albMid}.jpg";
+								}
+								if (albId <= 0 && !string.IsNullOrEmpty(albMid)) albId = ComputeDeterministicId(albMid);
+
+								results.Add(new StreamingTrackInfo
+								{
+									Id = albId,
+									Title = albName,
+									Artist = singerName,
+									Album = "专辑集合",
+									StreamUrl = !string.IsNullOrEmpty(albMid)
+										? $"https://y.qq.com/n/ryqq/albumDetail/{albMid}"
+										: $"https://y.qq.com/album?id={albId}",
+									CoverUrl = coverUrl,
+									Duration = TimeSpan.Zero,
+									Quality = "QQ 音乐 原声专辑",
+									Source = "QQ 音乐"
+								});
+							}
+						}
+						else if (searchType == 1 &&
+							doc.RootElement.TryGetProperty("data", out var dElem) &&
+							dElem.ValueKind == JsonValueKind.Object &&
+							dElem.TryGetProperty("song", out var sElem) &&
+							sElem.ValueKind == JsonValueKind.Object &&
+							sElem.TryGetProperty("list", out var listElem) &&
+							listElem.ValueKind == JsonValueKind.Array)
+						{
+							foreach (var item in listElem.EnumerateArray())
+							{
+								if (item.ValueKind != JsonValueKind.Object) continue;
+								long songId = TryReadInt64(item, "songid");
+								string songmid = TryReadString(item, "songmid") ?? "";
+								string songName = TryReadString(item, "songname") ?? "未知曲目";
+								string albumName = TryReadString(item, "albumname") ?? "未知专辑";
+								string albummid = TryReadString(item, "albummid") ?? "";
+								int durationSec = TryReadInt32(item, "interval");
+
+								string artist = "未知艺术家";
+								if (item.TryGetProperty("singer", out var singerElem) && singerElem.ValueKind == JsonValueKind.Array)
+								{
+									var sList = new List<string>();
+									foreach (var s in singerElem.EnumerateArray())
+									{
+										if (s.ValueKind != JsonValueKind.Object) continue;
+										string? str = TryReadString(s, "name");
 										if (!string.IsNullOrEmpty(str)) sList.Add(str);
 									}
+									if (sList.Count > 0) artist = string.Join(" , ", sList);
 								}
-								if (sList.Count > 0) artist = string.Join(" , ", sList);
+
+								string coverUrl = !string.IsNullOrEmpty(albummid)
+									? $"https://y.qq.com/music/photo_new/T002R300x300M000{albummid}.jpg"
+									: "";
+
+								if (songId <= 0) songId = ComputeDeterministicId(songmid);
+								if (songId <= 0) continue;
+
+								results.Add(new StreamingTrackInfo
+								{
+									Id = songId,
+									SongMid = string.IsNullOrWhiteSpace(songmid) ? null : songmid,
+									Title = songName,
+									Artist = artist,
+									Album = albumName,
+									StreamUrl = string.Empty,
+									CoverUrl = coverUrl,
+									Duration = TimeSpan.FromSeconds(durationSec),
+									Quality = $"QQ 音乐 {quality} / 无损 FLAC",
+									Source = "QQ 音乐"
+								});
 							}
-
-							string coverUrl = !string.IsNullOrEmpty(albummid) 
-								? $"https://y.qq.com/music/photo_new/T002R300x300M000{albummid}.jpg" 
-								: "";
-
-							if (songId <= 0) songId = Math.Abs(songmid.GetHashCode());
-
-							string streamUrl = $"http://music.163.com/song/media/outer/url?id={songId}.mp3";
-
-							results.Add(new StreamingTrackInfo
-							{
-								Id = songId,
-								Title = songName,
-								Artist = artist,
-								Album = albumName,
-								StreamUrl = streamUrl,
-								CoverUrl = coverUrl,
-								Duration = TimeSpan.FromSeconds(durationSec),
-								Quality = $"QQ 音乐 {quality} / 无损 FLAC",
-								Source = "QQ 音乐"
-							});
 						}
-						return results;
 					}
 				}
 			}
 			catch { }
+			return results;
 		}
 
 		try
 		{
-			string url = "http://music.163.com/api/cloudsearch/pc";
-			using var req = new HttpRequestMessage(HttpMethod.Post, url);
-			req.Headers.Referrer = new Uri("http://music.163.com/");
-
-			var postData = new Dictionary<string, string>
+			string? json = null;
+			var endpoints = new (string Url, string? UserAgent)[]
 			{
-				{ "s", query },
-				{ "type", searchType.ToString() },
-				{ "offset", offset.ToString() },
-				{ "limit", limit.ToString() },
-				{ "total", "true" }
+				("http://music.163.com/api/v1/search/get", "NeteaseMusic/8.10.20 (Android 12)"),
+				("http://music.163.com/api/cloudsearch/pc", null)
 			};
-			req.Content = new FormUrlEncodedContent(postData);
 
-			// 自动附加已登录账号的 Cookie 凭据
-			if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
+			foreach (var ep in endpoints)
 			{
-				req.Headers.Add("Cookie", CurrentNeteaseAccount.Cookie);
+				try
+				{
+					using var req = new HttpRequestMessage(HttpMethod.Post, ep.Url);
+					req.Headers.Referrer = new Uri("http://music.163.com/");
+					if (!string.IsNullOrEmpty(ep.UserAgent))
+					{
+						req.Headers.TryAddWithoutValidation("User-Agent", ep.UserAgent);
+					}
+					var postData = new Dictionary<string, string>
+					{
+						{ "s", query },
+						{ "type", searchType.ToString() },
+						{ "offset", offset.ToString() },
+						{ "limit", limit.ToString() },
+						{ "total", "true" }
+					};
+					req.Content = new FormUrlEncodedContent(postData);
+
+					// 自动附加已登录账号的 Cookie 凭据
+					if (CurrentNeteaseAccount.IsLoggedIn && !string.IsNullOrEmpty(CurrentNeteaseAccount.Cookie))
+					{
+						TrySetCookieHeader(req, CurrentNeteaseAccount.Cookie);
+					}
+
+					using var resp = await _http.SendAsync(req);
+					if (!resp.IsSuccessStatusCode) continue;
+					string body = await resp.Content.ReadAsStringAsync();
+					if (string.IsNullOrWhiteSpace(body)) continue;
+					using var probe = JsonDocument.Parse(body);
+					if (probe.RootElement.ValueKind == JsonValueKind.Object)
+					{
+						int code = TryReadInt32(probe.RootElement, "code");
+						if (code == -462)
+						{
+							continue;
+						}
+						if (probe.RootElement.TryGetProperty("result", out var resCheck) && resCheck.ValueKind == JsonValueKind.Object)
+						{
+							json = body;
+							break;
+						}
+					}
+				}
+				catch
+				{
+				}
 			}
 
-			using var resp = await _http.SendAsync(req);
-			if (resp.IsSuccessStatusCode)
+			if (!string.IsNullOrWhiteSpace(json))
 			{
-				string json = await resp.Content.ReadAsStringAsync();
 				using var doc = JsonDocument.Parse(json);
-				if (doc.RootElement.TryGetProperty("result", out var resultElem))
+				if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+					doc.RootElement.TryGetProperty("result", out var resultElem) &&
+					resultElem.ValueKind == JsonValueKind.Object)
 				{
 					// 单曲 / 歌曲
 					if (searchType == 1 && resultElem.TryGetProperty("songs", out var songsElem) && songsElem.ValueKind == JsonValueKind.Array)
 					{
 						foreach (var song in songsElem.EnumerateArray())
 						{
-							long songId = 0;
-							if (song.TryGetProperty("id", out var idProp)) songId = idProp.GetInt64();
+							if (song.ValueKind != JsonValueKind.Object) continue;
+							long songId = TryReadInt64(song, "id");
 							if (songId <= 0) continue;
 
-							string name = song.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? "未知曲目" : "未知曲目";
+							string name = TryReadString(song, "name") ?? "未知曲目";
 
 							string artistName = "未知艺术家";
 							var artistsElem = song.TryGetProperty("ar", out var arProp) && arProp.ValueKind == JsonValueKind.Array ? arProp :
@@ -2658,11 +3654,9 @@ public class StreamingService
 								var artistList = new List<string>();
 								foreach (var art in artistsElem.EnumerateArray())
 								{
-									if (art.TryGetProperty("name", out var aName))
-									{
-										var s = aName.GetString();
-										if (!string.IsNullOrEmpty(s)) artistList.Add(s);
-									}
+									if (art.ValueKind != JsonValueKind.Object) continue;
+									string? s = TryReadString(art, "name");
+									if (!string.IsNullOrEmpty(s)) artistList.Add(s);
 								}
 								if (artistList.Count > 0) artistName = string.Join(" , ", artistList);
 							}
@@ -2673,22 +3667,20 @@ public class StreamingService
 								(song.TryGetProperty("album", out var aProp) && aProp.ValueKind == JsonValueKind.Object ? aProp : default);
 							if (albumElem.ValueKind == JsonValueKind.Object)
 							{
-								if (albumElem.TryGetProperty("name", out var albName)) albumName = albName.GetString() ?? "未知专辑";
-								if (albumElem.TryGetProperty("picUrl", out var picProp)) picUrl = picProp.GetString();
-								if (string.IsNullOrWhiteSpace(picUrl) && albumElem.TryGetProperty("blurPicUrl", out var bpProp)) picUrl = bpProp.GetString();
+								albumName = TryReadString(albumElem, "name") ?? "未知专辑";
+								picUrl = TryReadString(albumElem, "picUrl") ?? TryReadString(albumElem, "blurPicUrl");
 							}
-							if (string.IsNullOrWhiteSpace(picUrl) && song.TryGetProperty("picUrl", out var sPicProp))
+							if (string.IsNullOrWhiteSpace(picUrl))
 							{
-								picUrl = sPicProp.GetString();
+								picUrl = TryReadString(song, "picUrl");
 							}
 							if (!string.IsNullOrWhiteSpace(picUrl) && picUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 							{
 								picUrl = "https://" + picUrl[7..];
 							}
 
-							int durationMs = 0;
-							if (song.TryGetProperty("dt", out var dtProp)) durationMs = dtProp.GetInt32();
-							else if (song.TryGetProperty("duration", out var durProp)) durationMs = durProp.GetInt32();
+							int durationMs = TryReadInt32(song, "dt");
+							if (durationMs <= 0) durationMs = TryReadInt32(song, "duration");
 
 							// ShinawaseLoader direct outer stream url
 							string streamUrl = $"http://music.163.com/song/media/outer/url?id={songId}.mp3";
@@ -2712,25 +3704,25 @@ public class StreamingService
 					{
 						foreach (var pl in plElem.EnumerateArray())
 						{
-							long plId = pl.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
-							string name = pl.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? "未知歌单" : "未知歌单";
+							if (pl.ValueKind != JsonValueKind.Object) continue;
+							long plId = TryReadInt64(pl, "id");
+							string name = TryReadString(pl, "name") ?? "未知歌单";
 							string creator = "官方推荐";
-							if (pl.TryGetProperty("creator", out var crElem) && crElem.TryGetProperty("nickname", out var nickProp))
+							if (pl.TryGetProperty("creator", out var crElem) && crElem.ValueKind == JsonValueKind.Object)
 							{
-								creator = nickProp.GetString() ?? "官方推荐";
+								creator = TryReadString(crElem, "nickname") ?? "官方推荐";
 							}
-							string? cover = null;
-							if (pl.TryGetProperty("coverImgUrl", out var cProp)) cover = cProp.GetString();
-							else if (pl.TryGetProperty("picUrl", out var pProp)) cover = pProp.GetString();
+							string? cover = TryReadString(pl, "coverImgUrl") ?? TryReadString(pl, "picUrl");
 							if (!string.IsNullOrWhiteSpace(cover) && cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 							{
 								cover = "https://" + cover[7..];
 							}
-							int trackCount = pl.TryGetProperty("trackCount", out var tcProp) ? tcProp.GetInt32() : 0;
+							int trackCount = TryReadInt32(pl, "trackCount");
 
 							results.Add(new StreamingTrackInfo
 							{
 								Id = plId,
+								ExternalId = plId > 0 ? plId.ToString() : null,
 								Title = name,
 								Artist = $"创建者: {creator}",
 								Album = $"包含 {trackCount} 首歌曲",
@@ -2747,29 +3739,26 @@ public class StreamingService
 					{
 						foreach (var alb in albElem.EnumerateArray())
 						{
-							long albId = alb.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
-							string name = alb.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? "未知专辑" : "未知专辑";
+							if (alb.ValueKind != JsonValueKind.Object) continue;
+							long albId = TryReadInt64(alb, "id");
+							string name = TryReadString(alb, "name") ?? "未知专辑";
 							string artist = "未知艺人";
-							if (alb.TryGetProperty("artist", out var artElem) && artElem.TryGetProperty("name", out var aProp))
+							if (alb.TryGetProperty("artist", out var artElem) && artElem.ValueKind == JsonValueKind.Object)
 							{
-								artist = aProp.GetString() ?? "未知艺人";
+								artist = TryReadString(artElem, "name") ?? "未知艺人";
 							}
 							else if (alb.TryGetProperty("artists", out var artsElem) && artsElem.ValueKind == JsonValueKind.Array)
 							{
 								var artList = new List<string>();
 								foreach (var ar in artsElem.EnumerateArray())
 								{
-									if (ar.TryGetProperty("name", out var an))
-									{
-										var s = an.GetString();
-										if (!string.IsNullOrEmpty(s)) artList.Add(s);
-									}
+									if (ar.ValueKind != JsonValueKind.Object) continue;
+									string? s = TryReadString(ar, "name");
+									if (!string.IsNullOrEmpty(s)) artList.Add(s);
 								}
 								if (artList.Count > 0) artist = string.Join(" , ", artList);
 							}
-							string? pic = null;
-							if (alb.TryGetProperty("picUrl", out var pProp)) pic = pProp.GetString();
-							else if (alb.TryGetProperty("blurPicUrl", out var bpProp)) pic = bpProp.GetString();
+							string? pic = TryReadString(alb, "picUrl") ?? TryReadString(alb, "blurPicUrl");
 							if (!string.IsNullOrWhiteSpace(pic) && pic.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 							{
 								pic = "https://" + pic[7..];
@@ -2794,11 +3783,10 @@ public class StreamingService
 					{
 						foreach (var art in artElemArr.EnumerateArray())
 						{
-							long artId = art.TryGetProperty("id", out var idProp) ? idProp.GetInt64() : 0;
-							string name = art.TryGetProperty("name", out var nameProp) ? nameProp.GetString() ?? "未知艺人" : "未知艺人";
-							string? pic = null;
-							if (art.TryGetProperty("picUrl", out var pProp)) pic = pProp.GetString();
-							else if (art.TryGetProperty("img1v1Url", out var imgProp)) pic = imgProp.GetString();
+							if (art.ValueKind != JsonValueKind.Object) continue;
+							long artId = TryReadInt64(art, "id");
+							string name = TryReadString(art, "name") ?? "未知艺人";
+							string? pic = TryReadString(art, "picUrl") ?? TryReadString(art, "img1v1Url");
 							if (!string.IsNullOrWhiteSpace(pic) && pic.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
 							{
 								pic = "https://" + pic[7..];

@@ -1,0 +1,61 @@
+/* Theme-local terminal ornament: fixed-size SVG, CSS motion, no timers or assets. */
+html { height: 100%; overflow: hidden; }
+body { height: 100%; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+body::-webkit-scrollbar { width: 0; height: 0; }
+.terminal { row-gap: .9em; }
+.identity { width: 8em; }
+.terminal-cat { display: block; width: 6.6em; height: auto; margin: .1em auto .65em; overflow: visible; color: var(--accent); }
+.cat-outline, .cat-eyes, .cat-whiskers, .cat-spark { fill: currentColor; }
+.cat-inner { fill: var(--bg); }
+.cat-ear, .cat-muzzle { fill: currentColor; opacity: .65; }
+.cat-whiskers { opacity: .5; }
+.cat-eyes { transform-box: fill-box; transform-origin: center; animation: cat-blink 6.8s linear infinite; }
+.cat-spark { transform-box: fill-box; transform-origin: center; animation: cat-spark 3.2s steps(4, end) infinite; }
+.identity > span { display: block; font-size: .65em; letter-spacing: .025em; color: var(--muted); white-space: nowrap; }
+.token-session { padding: .6em 0 .2em; margin-top: .75em; border: 0; }
+.token-run { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 1ch; row-gap: .2em; font-size: .93em; line-height: 1.65; color: var(--accent); }
+.token-count { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#token-used { font: inherit; color: inherit; letter-spacing: 0; min-width: 0; }
+.token-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25em 1ch; margin: .15em 0 0 2.2ch; font-size: max(10px, .72em); color: var(--muted); line-height: 1.65; }
+.token-context > span:last-child { white-space: nowrap; }
+#token-total, #token-percent, #token-rate { font: inherit; color: inherit; }
+.spinner { animation: terminal-spin 1.8s steps(8, end) infinite; }
+.cursor { animation: terminal-caret 1.2s steps(1, end) infinite; }
+.live > span:first-child { display: inline-block; animation: terminal-live 2.8s ease-in-out infinite; }
+.cat-eyes, .cat-spark, .spinner, .cursor, .live > span:first-child { animation-play-state: paused; }
+:root[data-motion="running"] :is(.cat-eyes, .cat-spark, .spinner, .cursor, .live > span:first-child) { animation-play-state: running; }
+@keyframes cat-blink { 0%, 43%, 47%, 100% { transform: scaleY(1); } 45% { transform: scaleY(.18); } }
+@keyframes cat-spark { 0%, 100% { opacity: .4; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+@keyframes terminal-spin { to { transform: rotate(1turn); } }
+@keyframes terminal-caret { 0%, 55% { opacity: 1; } 56%, 100% { opacity: .15; } }
+@keyframes terminal-live { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+.transport-reading, .transport-foot, .transport-scale { display: flex; justify-content: space-between; gap: 1em; }
+.transport-reading { font-size: .85em; font-variant-numeric: tabular-nums; }
+#remaining { color: var(--muted); }
+.transport-track { height: 3px; margin-top: 1em; background: var(--faint); }
+#transport-progress { display: block; height: 100%; width: var(--filled, 0%); background: var(--muted); position: relative; }
+#transport-progress::after { content: ""; position: absolute; right: 0; top: -2px; width: 3px; height: 7px; background: var(--accent); }
+.transport-scale { margin: .7em 0 1em; color: var(--muted); font-size: max(10px, .6em); }
+.transport-foot { color: var(--muted); font-size: max(10px, .65em); flex-wrap: wrap; }
+.transport-foot strong { color: var(--text); font-weight: 400; }
+.shell-footer { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 1em; border-top: 1px solid var(--faint); padding-top: 1em; font-size: .75em; }
+.shell-prompt { display: flex; flex-wrap: wrap; align-items: baseline; gap: .8ch; }
+.shell-user, .shell-prompt .prompt, .shell-caret, .shell-signoff > span { color: var(--accent); }
+.shell-path, .shell-signoff { color: var(--muted); }
+.shell-signoff { white-space: nowrap; font-size: .85em; }
+.shell-caret { animation: terminal-caret 1.2s steps(1, end) infinite; animation-play-state: paused; }
+:root[data-motion="running"] .shell-caret { animation-play-state: running; }
+@media (max-width: 760px) {
+  .transport { grid-column: 1 / -1; }
+  .shell-footer { margin-top: 2em; flex-wrap: wrap; }
+}
+@media (max-width: 440px) {
+  .identity { width: 6.5em; }
+  .terminal-cat { width: 5.7em; }
+}
+:root[data-fullscreen="true"] .terminal {
+  row-gap: clamp(12px, 1.6vh, 24px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cat-eyes, .cat-spark, .spinner, .cursor, .shell-caret, .live > span:first-child { animation: none; }
+}
